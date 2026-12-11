@@ -39,7 +39,7 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
-from scapy.all import sniff, RadioTap, Dot11, Dot11Elt
+from scapy.all import conf, sniff, RadioTap, Dot11, Dot11Elt
 
 from parser.opendroneid import OpenDroneIDParser, RIDFrame
 from publisher.mqtt_client import MQTTPublisher
@@ -47,6 +47,16 @@ from scanner.health import RadioHealth, DOWN, flag_quiet as _flag_quiet
 from publisher.gps import GPSDaemon
 
 log = logging.getLogger("wifi-nan")
+
+# Kernel-side capture filter: only Beacons and Action frames reach Python.
+# Remote ID rides in those two (beacon vendor IE, NAN service discovery
+# action frames); everything else (data, control, probes) is dropped by the
+# kernel instead of being parsed by scapy and thrown away by _is_rid_frame.
+# Needs libpcap to compile (installed with tcpdump); without it scapy logs
+# "Cannot set filter" and captures unfiltered, and _is_rid_frame still applies.
+# Action frames are matched on the frame-control byte (type 0, subtype 13 ->
+# 0xd0) because older libpcap has no "subtype action" keyword.
+CAPTURE_BPF = "type mgt subtype beacon or wlan[0] & 0xfc == 0xd0"
 
 # ── Wi-Fi NAN Service Discovery frame constants ─────────────────────────────
 NAN_ACTION_CATEGORY  = 0x04                              # Public Action
@@ -152,23 +162,51 @@ class WiFiNANScanner:
         hop_thread.start()
         self.health.running()
 
+        # One capture socket for the life of the scanner. sniff() returns every
+        # 5 s so stop_event gets checked, but the socket (and promiscuous mode)
+        # stays open across calls, so frames arriving in between queue in the
+        # socket buffer instead of being missed while it is torn down and
+        # reopened. It is only reopened after a capture error.
+        sock = None
         while not self.stop_event.is_set():
             try:
-                if self.health.state == DOWN:
-                    self.health.running()
+                if sock is None:
+                    sock = self._open_capture()
+                    if self.health.state == DOWN:
+                        self.health.running()
                 sniff(
-                    iface=self.iface,
+                    opened_socket=sock,
                     prn=self._handle_packet,
                     store=False,
                     timeout=5,          # Return every 5 s so we can check stop_event
                     lfilter=self._is_rid_frame,
                 )
+                # scapy closes a socket that errors mid-capture (adapter
+                # unplugged, interface reset) and returns early.
+                if getattr(sock, "closed", False):
+                    raise OSError("capture socket closed")
             except OSError as e:
                 log.error(f"[{self._label}] Sniff error on {self.iface}: {e} — retrying in 5 s")
                 self.health.down(f"capture error on {self.iface}: {e}")
-                time.sleep(5)
+                self._close_capture(sock)
+                sock = None
+                self.stop_event.wait(5)
 
+        self._close_capture(sock)
         log.info(f"[{self._label}] Scanner stopped.")
+
+    def _open_capture(self):
+        """Open the monitor-mode capture socket with the kernel BPF filter."""
+        return conf.L2listen(iface=self.iface, filter=CAPTURE_BPF)
+
+    @staticmethod
+    def _close_capture(sock):
+        if sock is None:
+            return
+        try:
+            sock.close()
+        except Exception:
+            pass
 
     def status(self) -> dict:
         """Live health snapshot for the heartbeat."""

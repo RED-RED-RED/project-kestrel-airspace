@@ -111,11 +111,69 @@ class TestGracefulFailure:
         def sniff_then_stop(*args, **kwargs):
             stop.set()  # stop after first sniff call so run() exits cleanly
 
+        sock = MagicMock(closed=False)
         with patch("subprocess.run", side_effect=fake_subprocess), \
+             patch.object(scanner, "_open_capture", return_value=sock), \
              patch("scanner.wifi_nan.sniff", side_effect=sniff_then_stop) as mock_sniff:
             scanner.run()
 
         mock_sniff.assert_called_once()
+        assert mock_sniff.call_args.kwargs["opened_socket"] is sock
+        sock.close.assert_called_once()
+
+    def test_capture_socket_kept_open_across_sniff_calls(self):
+        """The socket is opened once, not every 5 s sniff window (no promisc churn)."""
+        scanner, stop = _make_scanner(iface="wlan1")
+        calls = {"n": 0}
+
+        def sniff_three_times(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] >= 3:
+                stop.set()
+
+        sock = MagicMock(closed=False)
+        ok = MagicMock(returncode=0)
+        with patch("subprocess.run", return_value=ok), \
+             patch.object(scanner, "_open_capture", return_value=sock) as mock_open, \
+             patch("scanner.wifi_nan.sniff", side_effect=sniff_three_times):
+            scanner.run()
+
+        assert calls["n"] == 3
+        mock_open.assert_called_once()
+
+    def test_closed_socket_is_reopened(self):
+        """A socket scapy closed after an error is replaced, and health goes down then back up."""
+        scanner, stop = _make_scanner(iface="wlan1")
+        first = MagicMock(closed=False)
+        second = MagicMock(closed=False)
+        opened = [first, second]
+        calls = {"n": 0}
+
+        def sniff_side(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                first.closed = True          # scapy closed it mid-capture
+            else:
+                stop.set()
+
+        ok = MagicMock(returncode=0)
+        with patch("subprocess.run", return_value=ok), \
+             patch.object(scanner, "_open_capture", side_effect=lambda: opened.pop(0)) as mock_open, \
+             patch.object(scanner.stop_event, "wait"), \
+             patch("scanner.wifi_nan.sniff", side_effect=sniff_side):
+            scanner.run()
+
+        assert mock_open.call_count == 2
+        first.close.assert_called()
+        assert scanner.health.state != "down"
+
+    def test_open_capture_uses_kernel_filter(self):
+        scanner, _ = _make_scanner(iface="wlan1")
+        with patch("scanner.wifi_nan.conf") as mock_conf:
+            scanner._open_capture()
+        kwargs = mock_conf.L2listen.call_args.kwargs
+        assert kwargs["iface"] == "wlan1"
+        assert "subtype beacon" in kwargs["filter"] and "0xd0" in kwargs["filter"]
 
 
 # ------------------------------------------------------------------ #
