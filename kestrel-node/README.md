@@ -160,9 +160,13 @@ the other to 5 GHz, so it doesn't matter which comes up as `wlan1`. Check with
 **Bluetooth.** The Nordic nRF52840 dongle with the firmware in
 [`firmware/nrf52840-hci-usb`](firmware/nrf52840-hci-usb/README.md) supports
 extended scanning, which Bluetooth 5 Long Range (Coded PHY) Remote ID needs.
+Flash it on a PC before installing (steps in that folder).
 The agent drives it over a raw HCI channel (`CAP_NET_RAW`, granted by the
 service). With stock firmware it falls back to BT4 only, and the dashboard shows
 Long Range as degraded.
+
+**Mini node.** A Pi 3 B with one AR9271, the nRF52840, a USB NMEA GPS and an
+RTL-SDR on ADS-B: [docs/mini-node.md](../docs/mini-node.md).
 
 **Power.** Two MT7612Us, two RTL-SDRs, the nRF52840 and the GPS can exceed what
 the Pi's USB ports supply. Use a powered hub if radios drop out.

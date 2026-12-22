@@ -34,6 +34,7 @@ class Aircraft(BaseModel):
     on_ground: bool = False
     seen: Optional[float] = None           # s since last message
     rssi: Optional[float] = None
+    category: Optional[str] = None         # emitter category, e.g. A7 = helicopter
 
 
 class AircraftReport(BaseModel):

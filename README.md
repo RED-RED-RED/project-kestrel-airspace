@@ -164,7 +164,7 @@ Any 64-bit Linux machine with Docker. The stack (TimescaleDB + Mosquitto + FastA
 
 **Alfa AWUS036ACM** — the `mt76x2u` driver is the only reliable option for capturing Wi-Fi NAN action frames in monitor mode. Most other adapters filter them out at the driver level.
 
-**nRF52840 USB dongle** — must be flashed with [Zephyr `hci_usb` firmware](https://docs.zephyrproject.org/latest/samples/bluetooth/hci_usb/README.html) to appear as a standard HCI USB device. Most cheap "BT5" dongles advertise Coded PHY support but do not implement it in firmware — the nRF52840 is the reliable exception.
+**nRF52840 USB dongle** — must be flashed with the [KESTREL `hci_usb` firmware](kestrel-node/firmware/nrf52840-hci-usb/README.md) (Zephyr, built with extended scanning for BT5 Long Range) to appear as a standard HCI USB device; steps are in that folder. Most cheap "BT5" dongles advertise Coded PHY support but do not implement it in firmware — the nRF52840 is the reliable exception.
 
 **u-blox NEO-M9N (USB, recommended)** — plug into any Pi USB port. The driver creates `/dev/ttyACM0`; the deploy script adds a udev rule so it also appears at the stable symlink `/dev/ttyGPS`. No UART configuration or serial console changes are needed. The GPS daemon auto-detects the port at startup, initialises the receiver via UBX binary protocol, and runs a **survey-in** (10 min minimum / 3 m accuracy target) to pin the node's precise position. Once the survey completes, `survey_complete` is set in the nodes table and that node receives a **3× weight multiplier** in the WLS trilateration solver. The NEO-M9N also reports hardware **jamming** and **spoofing** state via `UBX-NAV-STATUS`; critical/warning states trigger a `gps_jamming` alert on the server.
 
@@ -282,6 +282,8 @@ All flags are in [kestrel-node/README.md](kestrel-node/README.md#install). A few
 - **Two RTL-SDRs** (band scan + ADS-B) need their own serial numbers, set once per dongle with `rtl_eeprom`. See [docs/adsb.md](docs/adsb.md#multiple-rtl-sdrs-pin-them-by-serial); the deploy warns if they still share one.
 - **Re-running** backs up the existing config and regenerates it from the flags, so pass the same flags again.
 - **Legacy UART GPS** (NEO-M8N): add `--gps-mode uart` and reboot afterwards.
+- **Flash the nRF52840 first**, on a PC: [kestrel-node/firmware/nrf52840-hci-usb](kestrel-node/firmware/nrf52840-hci-usb/README.md).
+- **Mini node** (Pi 3 B, one 2.4 GHz Wi-Fi adapter, ADS-B, USB NMEA GPS such as the BU-353S4): see [docs/mini-node.md](docs/mini-node.md).
 
 Then check it:
 
@@ -508,6 +510,12 @@ GET  /api/detections/stats              Aggregate counts
 GET  /api/nodes                         All KESTREL nodes with health and per-radio status
 GET  /api/nodes/{id}                    Node detail
 GET  /api/nodes/{id}/detections         Recent detections from one node
+```
+
+### Aircraft (ADS-B)
+
+```
+GET  /api/aircraft                      Live aircraft from all nodes, aircraft.json shape (docs/adsb.md)
 ```
 
 ### Alerts

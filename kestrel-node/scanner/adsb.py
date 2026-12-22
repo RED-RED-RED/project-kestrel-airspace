@@ -79,6 +79,7 @@ class ADSBScanner:
             "on_ground": on_ground,
             "seen":      ac.get("seen"),                             # s since last msg
             "rssi":      ac.get("rssi"),                             # dBFS
+            "category":  ac.get("category"),                         # A7 = helicopter
         }
 
     def _collect(self, data: dict) -> list:

@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     # Set to a non-empty string to require X-Api-Key header on all API requests.
     # Leave empty to disable auth (development / trusted LAN only).
     api_key: str = ""
+    # Key for the read-only aircraft feed only (GET /api/aircraft), e.g. for KESTREL LIVE.
+    feed_key: str = ""
 
     # ---- Database ----
     db_host: str = "localhost"

@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from api.routes import detections, nodes, alerts, websocket, analysis, rf, system, flights, notify, registry, settings as settings_route
+from api.routes import aircraft, detections, nodes, alerts, websocket, analysis, rf, system, flights, notify, registry, settings as settings_route
 from banner import BANNER
 from core.auth import require_api_key
 from core.config import get_settings
@@ -125,6 +125,9 @@ app.include_router(flights.router,        prefix="/api/flights",       tags=["fl
 app.include_router(notify.router,         prefix="/api/notify",        tags=["notify"],        dependencies=_auth)
 app.include_router(registry.router,       prefix="/api/registry",      tags=["registry"],      dependencies=_auth)
 app.include_router(settings_route.router,  prefix="/api/settings",      tags=["settings"],      dependencies=_auth)
+
+# Aircraft feed for other systems: has its own key (FEED_KEY)
+app.include_router(aircraft.router,       prefix="/api/aircraft",      tags=["aircraft"])
 
 # WebSocket — protected by same API key
 app.include_router(websocket.router, tags=["websocket"], dependencies=_auth)

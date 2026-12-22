@@ -117,6 +117,37 @@ aircraft also raises a deconfliction advisory.
 | Messages barely climb, signal ≈ noise | Nothing is reaching the antenna. 1090 MHz is line-of-sight: indoors, and especially a basement, gets little or nothing. Try a window, or mount the antenna high outside |
 | RTL-SDR Blog V4 tunes badly | It needs rtl-sdr 2.0.2 (Raspberry Pi OS Trixie). Bookworm's 0.6.0 doesn't support its tuner |
 
+## Feed for other systems (KESTREL LIVE)
+
+`GET /api/aircraft` returns every aircraft any node has heard in the last minute,
+in the same shape as dump1090's `aircraft.json`, so anything that reads one can
+read this. Nodes added later show up on their own. If no node has sent ADS-B for
+30 seconds it answers 503, so a dead receiver doesn't look like an empty sky.
+
+The feed has its own key, which opens nothing else. On the KESTREL server, set it in
+`kestrel-server/docker/.env` and rebuild:
+
+```bash
+echo "KESTREL_FEED_KEY=$(openssl rand -hex 24)" >> kestrel-server/docker/.env
+make server-rebuild
+```
+
+On the KESTREL LIVE server, in `/etc/suas/suas.env`, then restart `suas-app`:
+
+```
+ADSB_URL=http://<this server's Tailscale IP>:8000/api/aircraft
+ADSB_KEY=<the feed key>
+ADSB_BACKUP=1
+```
+
+`ADSB_BACKUP=1` falls back to adsb.lol while this feed is down.
+
+Check it from the KESTREL LIVE server:
+`curl -s -H "X-Api-Key: <key>" http://<Tailscale IP>:8000/api/aircraft`
+
+Without `KESTREL_FEED_KEY` the feed is open to anyone who can reach port 8000.
+Helicopters are only marked once the node runs a version that sends `category`.
+
 ## How AGL is worked out
 
 Every altitude in the dashboard is height above ground (AGL).

@@ -22,7 +22,7 @@ SAMPLE = {
     "aircraft": [
         {"hex": "a1b2c3", "flight": "UAL123 ", "lat": 41.5, "lon": -96.2,
          "alt_baro": 3500, "alt_geom": 3600, "gs": 220, "track": 90,
-         "squawk": "1200", "baro_rate": -640, "seen": 1.2, "rssi": -12.3},
+         "squawk": "1200", "baro_rate": -640, "seen": 1.2, "rssi": -12.3, "category": "A7"},
         {"hex": "ddeeff", "flight": "N45678", "lat": 41.45, "lon": -96.14,
          "alt_baro": "ground", "seen": 0.5},                       # on ground
         {"hex": "nopos0", "flight": "BLIND1", "alt_baro": 10000, "seen": 2.0},  # no position
@@ -43,6 +43,7 @@ def test_parse_keeps_only_positioned_fresh():
     assert ua["alt_baro"] == 3500 and ua["alt_geom"] == 3600  # both altitudes carried
     assert ua["vert_rate"] == -640
     assert ua["on_ground"] is False
+    assert ua["category"] == "A7"
 
 
 def test_on_ground_aircraft():
