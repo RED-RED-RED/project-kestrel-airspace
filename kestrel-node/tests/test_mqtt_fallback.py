@@ -99,6 +99,7 @@ def test_topic_prefix_from_config():
     pub._enqueue = lambda topic, payload, qos=1: sent.append(topic)
     assert pub._prefix == "kestrel"                     # default matches the server
     pub._prefix = "site-a"
-    gps = MagicMock(lat=0, lon=0, alt=0, has_fix=False, satellites=0)
+    gps = MagicMock(lat=0, lon=0, alt=0, has_fix=False, satellites=0,
+                    signal=lambda: (None, None))
     pub.send_heartbeat(gps, radios=[])
     assert sent == [f"site-a/{pub.node_id}/heartbeat"]

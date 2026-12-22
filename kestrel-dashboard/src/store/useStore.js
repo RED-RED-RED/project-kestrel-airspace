@@ -227,7 +227,8 @@ export const useStore = create((set, get) => ({
           node_id: payload.node_id,
           status:  payload.status,
           ...(payload.data?.system || {}),
-          ...(payload.data?.gps ? { lat: payload.data.gps.lat, lon: payload.data.gps.lon } : {}),
+          ...(payload.data?.gps ? {
+            lat: payload.data.gps.lat, lon: payload.data.gps.lon, gps: payload.data.gps } : {}),
           // Full per-radio status rides on some heartbeats only; keep the last one
           ...(Array.isArray(payload.data?.radio_status)
             ? { radio_status: payload.data.radio_status, radio_status_at: new Date().toISOString() } : {}),

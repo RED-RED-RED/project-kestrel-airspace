@@ -741,3 +741,66 @@ class TestNodeAltitudeHAE:
         d = _daemon(tmp_path)                    # non-u-blox receiver: best available
         d._parse_nmea(_gga("345.0", ""))
         assert d.alt == pytest.approx(345.0)
+
+
+# ── Satellites heard / signal strength (NMEA GSV) ──────────────────────────
+
+def _nmea(body):
+    return f"${body}*{_reduce(lambda a, c: a ^ ord(c), body, 0):02X}"
+
+
+class TestGsvSignal:
+    def test_not_reported(self, tmp_path):
+        assert _daemon(tmp_path).signal() == (None, None)
+
+    def test_group_counts_only_received_satellites(self, tmp_path):
+        d = _daemon(tmp_path)
+        d._parse_nmea(_nmea("GPGSV,2,1,06,02,45,100,22,05,30,200,,07,10,050,18,09,05,010,"))
+        assert d.signal() == (None, None)        # group not complete yet
+        d._parse_nmea(_nmea("GPGSV,2,2,06,12,60,300,31,15,20,120,"))
+        assert d.signal() == (3, 31)
+        assert d.satellites == 0 and not d.has_fix
+
+    def test_constellations_add_up_with_signal_id(self, tmp_path):
+        # NMEA 4.11 (NEO-M9N) appends a signal ID; PRN 02 exists in both systems
+        d = _daemon(tmp_path)
+        d._parse_nmea(_nmea("GPGSV,1,1,01,02,45,100,22,1"))
+        d._parse_nmea(_nmea("GAGSV,1,1,01,02,45,100,27,7"))
+        d._parse_nmea(_nmea("GLGSV,1,1,00,1"))
+        assert d.signal() == (2, 27)
+
+    def test_same_satellite_on_two_signals_counts_once(self, tmp_path):
+        d = _daemon(tmp_path)
+        d._parse_nmea(_nmea("GPGSV,1,1,01,02,45,100,22,1"))
+        d._parse_nmea(_nmea("GPGSV,1,1,01,02,45,100,19,6"))
+        assert d.signal() == (1, 22)
+
+    def test_hears_nothing(self, tmp_path):
+        d = _daemon(tmp_path)
+        d._parse_nmea(_nmea("GPGSV,1,1,00"))
+        assert d.signal() == (0, None)
+
+    def test_group_with_missing_message_ignored(self, tmp_path):
+        d = _daemon(tmp_path)
+        d._parse_nmea(_nmea("GPGSV,3,1,09,02,45,100,22"))
+        d._parse_nmea(_nmea("GPGSV,3,3,09,12,60,300,31"))
+        assert d.signal() == (None, None)
+
+    def test_old_report_dropped(self, tmp_path):
+        d = _daemon(tmp_path)
+        d._parse_nmea(_nmea("GPGSV,1,1,01,02,45,100,22"))
+        with patch("publisher.gps.time.monotonic", return_value=time.monotonic() + 60):
+            assert d.signal() == (None, None)
+
+    def test_radio_status_carries_signal(self, tmp_path):
+        d = _daemon(tmp_path)
+        d._parse_nmea(_nmea("GPGSV,1,1,01,02,45,100,22"))
+        detail = d.radio_status()["detail"]
+        assert (detail["sats"], detail["sats_heard"], detail["cno_max"]) == (0, 1, 22)
+
+    def test_nmea_receiver_losing_fix_clears_used_count(self, tmp_path):
+        d = _daemon(tmp_path)
+        d._parse_nmea(_gga())
+        assert d.satellites == 8
+        d._parse_nmea(_gga(qual="0"))
+        assert d.satellites == 0 and not d.has_fix

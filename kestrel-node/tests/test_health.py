@@ -219,7 +219,8 @@ def test_heartbeat_carries_radio_status_and_stays_small():
     pub = _publisher()
     sent = {}
     pub._enqueue = lambda topic, payload, qos=0: sent.update(topic=topic, payload=payload)
-    gps = MagicMock(lat=41.54, lon=-96.13, alt=317.9, has_fix=True, satellites=14)
+    gps = MagicMock(lat=41.54, lon=-96.13, alt=317.9, has_fix=True, satellites=14,
+                    signal=lambda: (19, 44))
     with patch("psutil.cpu_percent", return_value=12.0):
         pub.send_heartbeat(gps, radios=["wifi", "bt", "sdr", "adsb"],
                            radio_status=_realistic_status())
@@ -234,7 +235,8 @@ def test_heartbeat_without_status_unchanged():
     pub = _publisher()
     sent = {}
     pub._enqueue = lambda topic, payload, qos=0: sent.update(payload=payload)
-    gps = MagicMock(lat=0, lon=0, alt=0, has_fix=False, satellites=0)
+    gps = MagicMock(lat=0, lon=0, alt=0, has_fix=False, satellites=0,
+                    signal=lambda: (None, None))
     pub.send_heartbeat(gps, radios=["wifi"])
     assert "radio_status" not in sent["payload"]
 

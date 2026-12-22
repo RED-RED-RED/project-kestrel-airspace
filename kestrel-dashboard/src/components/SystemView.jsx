@@ -6,7 +6,7 @@ import { apiFetch } from '../auth'
 import { colors } from '../theme/colors'
 import SettingsPanel from './SettingsPanel'
 import { useStore } from '../store/useStore'
-import { RadioTable, radioSummary, radioCss } from './RadioStatus'
+import { RadioTable, radioSummary, radioCss, gpsOf, gpsSignal } from './RadioStatus'
 
 const SERVER_ID = '__server__'
 const RANGES = ['1h', '6h', '24h', '7d']
@@ -184,6 +184,8 @@ export default function SystemView() {
         {ordered.map(n => {
           const c = current[n] || {}
           const isServer = n === SERVER_ID
+          // Live heartbeat numbers when we have them, else the last stored sample
+          const gps = gpsOf(liveNodes[n]) || { fix: c.gps_fix, sats: c.satellites }
           return (
             <div key={n} className="sv-card">
               <div className="sv-card-head">
@@ -204,8 +206,8 @@ export default function SystemView() {
                     <Chip ok={c.mqtt_ok} label="MQTT" />
                   </>
                 ) : (
-                  <span className="sv-sats" style={{ color: c.gps_fix ? colors.threatLow : 'var(--muted)' }}>
-                    GPS {c.gps_fix ? 'fix' : 'no fix'} · {c.satellites ?? 0} sats
+                  <span className="sv-sats" style={{ color: gps.fix ? colors.threatLow : 'var(--muted)' }}>
+                    GPS {gps.fix ? 'fix' : 'no fix'} · {gpsSignal(gps)}
                   </span>
                 )}
               </div>

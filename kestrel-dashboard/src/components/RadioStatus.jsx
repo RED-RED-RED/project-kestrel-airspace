@@ -86,6 +86,21 @@ export function RadioChips({ node }) {
 
 const n = v => (v == null ? '—' : Number(v).toLocaleString())
 
+// Newest GPS numbers for a node. Every heartbeat carries them (10 s); the GPS
+// entry in radio_status (once a minute) covers the time before the first one.
+export function gpsOf(node) {
+  const entry = (node?.radio_status || []).find(r => r.id === 'gps')?.detail
+  return node?.gps || entry ? { ...entry, ...node?.gps } : null
+}
+
+// "0 used / 2 heard · best 22 dB-Hz". Heard = received at all, so it moves
+// while an antenna is being placed. Nodes on older code only report the count used.
+export function gpsSignal(g) {
+  if (g?.sats_heard == null) return `${g?.sats ?? 0} sats`
+  return `${g.sats ?? 0} used / ${g.sats_heard} heard`
+    + (g.cno_max != null ? ` · best ${g.cno_max} dB-Hz` : '')
+}
+
 function detailText(r) {
   const d = r.detail || {}
   // A down radio has no live rates worth showing: identify it, the reason follows
@@ -115,7 +130,7 @@ function detailText(r) {
     }
     case 'gps': {
       // "no fix" shows as the reason line when it applies
-      const parts = [`${n(d.sats)} sats`, ...(d.fix ? ['fix'] : [])]
+      const parts = [gpsSignal(d), ...(d.fix ? ['fix'] : [])]
       if (d.ublox) {
         parts.push(`jamming ${d.jamming || '—'}`, `spoofing ${d.spoofing || '—'}`,
                    d.survey ? 'survey done' : 'survey pending')
@@ -143,7 +158,9 @@ export function RadioTable({ node }) {
   const offline = node.status !== 'online'
   // Problems first, then in the node's own order
   const rank = { down: 0, degraded: 1, starting: 2, running: 3, off: 4 }
-  const rows = [...status].sort((a, b) => (rank[a.state] ?? 2) - (rank[b.state] ?? 2))
+  const rows = status
+    .map(r => r.id === 'gps' ? { ...r, detail: gpsOf(node) } : r)
+    .sort((a, b) => (rank[a.state] ?? 2) - (rank[b.state] ?? 2))
   return (
     <div className="rs-table">
       {rows.map(r => {

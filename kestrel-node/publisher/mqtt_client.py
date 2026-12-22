@@ -189,6 +189,7 @@ class MQTTPublisher:
                        radio_status: list[dict] | None = None):
         """Publish node health metrics. Called every N seconds by the main loop."""
         import psutil
+        sats_heard, cno_max = gps.signal()
         payload = {
             "node_id": self.node_id,
             "status": "online",
@@ -198,7 +199,9 @@ class MQTTPublisher:
                 "lon": gps.lon,
                 "alt": gps.alt,
                 "fix": gps.has_fix,
-                "sats": gps.satellites,
+                "sats": gps.satellites,       # used in the fix
+                "sats_heard": sats_heard,     # received at all; None if not reported
+                "cno_max": cno_max,           # strongest, dB-Hz
             },
             "system": {
                 "cpu_pct":  psutil.cpu_percent(interval=None),

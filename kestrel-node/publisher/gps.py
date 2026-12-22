@@ -72,6 +72,10 @@ UBX_NAV_STATUS = 0x03   # Navigation status (fix, jamming, spoofing)
 UBX_NAV_PVT    = 0x07   # Position, velocity, time
 UBX_NAV_SVIN   = 0x3B   # Survey-in progress
 
+# Standard NMEA sentences, as CFG-MSG class/id
+UBX_CLASS_NMEA = 0xF0
+UBX_NMEA_GSV   = 0x03   # Satellites in view, with signal strength
+
 # Decode tables
 _SPOOF_STATE = {0: "unknown", 1: "ok", 2: "spoofing", 3: "multiple"}
 _JAM_STATE   = {0: "unknown", 1: "ok", 2: "warning",  3: "critical"}
@@ -79,6 +83,10 @@ _JAM_STATE   = {0: "unknown", 1: "ok", 2: "warning",  3: "critical"}
 # Survey-in parameters
 SVIN_MIN_DUR_S       = 600    # 10 minutes
 SVIN_ACC_LIMIT_01MM  = 30000  # 3.0 m expressed in 0.1 mm units
+
+# Satellite signal reports older than this are dropped. SiRF receivers
+# (BU-353S4) send GSV only every 5 s; u-blox sends it every second.
+GSV_MAX_AGE_S = 15
 
 
 # ── UBX frame helpers ──────────────────────────────────────────────────────
@@ -420,6 +428,10 @@ class GPSDaemon:
         # Set once UBX-NAV-PVT arrives; from then on it is the altitude
         # authority and NMEA only fills in when it can also give HAE.
         self._pvt_seen:       bool           = False
+        # Satellites being received, from NMEA GSV (every receiver sends it).
+        # (talker, signal id) -> (monotonic time, {prn: C/N0 dB-Hz})
+        self._gsv:            dict           = {}
+        self._gsv_partial:    dict           = {}   # talker -> (next msg no., {prn: C/N0})
         # Serial link state, for the heartbeat's radio status
         self._port_open:      bool           = False
         self._port_error:     Optional[str]  = None
@@ -445,6 +457,23 @@ class GPSDaemon:
     @property
     def satellites(self) -> int:
         with self._lock: return self._satellites
+
+    def signal(self) -> Tuple[Optional[int], Optional[int]]:
+        """
+        (satellites heard, strongest C/N0 in dB-Hz).
+
+        "Heard" means received with a measurable signal, whether or not the
+        satellite is used in a fix, so it moves while an antenna is being
+        placed and `satellites` still reads 0. (None, None) when the receiver
+        isn't reporting; (0, None) when it is but hears nothing.
+        """
+        cutoff = time.monotonic() - GSV_MAX_AGE_S
+        with self._lock:
+            fresh = [(key[0], sats) for key, (at, sats) in self._gsv.items() if at >= cutoff]
+        if not fresh:
+            return None, None
+        heard = {(talker, prn) for talker, sats in fresh for prn in sats}
+        return len(heard), max((c for _, sats in fresh for c in sats.values()), default=None)
 
     @property
     def detected_port(self) -> str:
@@ -474,9 +503,12 @@ class GPSDaemon:
         with self._lock:
             has_fix, sats = self._has_fix, self._satellites
             jam, spoof = self._jamming_state, self._spoofing_state
+        heard, cno_max = self.signal()
         detail = {
             "port": self._active_port,
             "sats": sats,
+            "sats_heard": heard,
+            "cno_max": cno_max,
             "fix": has_fix,
             "ublox": self._is_ublox,
         }
@@ -608,6 +640,10 @@ class GPSDaemon:
 
         # Enable UBX-NAV-SVIN (survey-in progress), 1 Hz
         ser.write(build_ubx_cfg_msg(UBX_CLASS_NAV, UBX_NAV_SVIN, rate=1))
+        time.sleep(0.05)
+
+        # Make sure NMEA GSV (satellite signal strengths) is on, 1 Hz
+        ser.write(build_ubx_cfg_msg(UBX_CLASS_NMEA, UBX_NMEA_GSV, rate=1))
         time.sleep(0.05)
 
         # Survey-in vs. fixed-position mode
@@ -767,6 +803,41 @@ class GPSDaemon:
             self._survey_complete = True
             save_survey_state(lat, lon, acc_m, alt_m, self._survey_state_path)
 
+    # ── NMEA GSV: satellites and signal strength ───────────────────────────
+
+    def _parse_gsv(self, msg) -> None:
+        """
+        GSV fields: messages in group, message no., satellites in view, then up
+        to four of (PRN, elevation, azimuth, C/N0), then a signal ID on NMEA
+        4.10+ receivers. C/N0 is blank for a satellite that is above the
+        horizon but not received, so those are left out. A group replaces the
+        previous one only once all its messages have arrived.
+        """
+        f = msg.data
+        try:
+            total, num = int(f[0]), int(f[1])
+        except (IndexError, ValueError):
+            return
+        body = f[3:]
+        signal_id = body[-1] if len(body) % 4 == 1 else ""
+
+        if num == 1:
+            sats: dict = {}
+        else:
+            expected, sats = self._gsv_partial.pop(msg.talker, (None, None))
+            if num != expected:
+                return                          # missed a message: wait for the next group
+        for i in range(0, len(body) - 3, 4):
+            prn, cno = body[i], body[i + 3]
+            if prn and cno.isdigit() and int(cno) > 0:
+                sats[prn] = int(cno)
+
+        if num < total:
+            self._gsv_partial[msg.talker] = (num + 1, sats)
+        else:
+            with self._lock:
+                self._gsv[(msg.talker, signal_id)] = (time.monotonic(), sats)
+
     # ── NMEA parsing ───────────────────────────────────────────────────────
 
     def _parse_nmea(self, line: str) -> None:
@@ -800,6 +871,11 @@ class GPSDaemon:
                     self._fix_event.set()
                 else:
                     self._has_fix = False
+                    if not self._is_ublox:      # NAV-PVT owns the count on u-blox
+                        self._satellites = 0
+
+        elif isinstance(msg, pynmea2.types.talker.GSV):
+            self._parse_gsv(msg)
 
         elif isinstance(msg, pynmea2.types.talker.RMC):
             if msg.status == "A":

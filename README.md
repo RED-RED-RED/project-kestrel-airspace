@@ -120,7 +120,7 @@ heartbeat      ─── MQTT ───►    │── alert_engine.evaluate   
 
 Leave the node's `mqtt.topic_prefix` at `kestrel`: the server subscribes to `kestrel/#`.
 
-**Per-radio status (`radio_status`).** One entry per radio (GPS, Wi-Fi 2.4 / 5 GHz, Bluetooth, each SDR, ADS-B), each with a state of `running`, `degraded` (working but missing something, e.g. no GPS fix or Bluetooth Long Range off), `down` (with the reason) or `off` (disabled in config), plus a few live rates such as frames, adverts or messages per minute. The GPS entry carries the u-blox's jamming and spoofing state and whether the survey-in is done. The dashboard shows it per band; a radio that stays down raises a `radio_down` alert.
+**Per-radio status (`radio_status`).** One entry per radio (GPS, Wi-Fi 2.4 / 5 GHz, Bluetooth, each SDR, ADS-B), each with a state of `running`, `degraded` (working but missing something, e.g. no GPS fix or Bluetooth Long Range off), `down` (with the reason) or `off` (disabled in config), plus a few live rates such as frames, adverts or messages per minute. The GPS entry carries the u-blox's jamming and spoofing state and whether the survey-in is done. Every heartbeat also carries satellites used in the fix, satellites heard (received at all) and the strongest signal in dB-Hz, for any receiver. The dashboard shows it per band; a radio that stays down raises a `radio_down` alert.
 
 ---
 
@@ -658,7 +658,7 @@ journalctl -u kestrel-node -n 100 --no-pager | grep -iE "warn|error|not found|Sc
 | `no frames received in the last minute` | Adapter open but deaf: check `iw dev` shows `type monitor`, and `iw reg get` shows your country (not `00`) |
 | `No RTL-SDR with serial '...'. Connected serials: ...` | Set the serial with `rtl_eeprom`, then unplug and replug. See [docs/adsb.md](docs/adsb.md#multiple-rtl-sdrs-pin-them-by-serial) |
 | `Long Range (Coded PHY) unsupported by dongle firmware` | Flash the nRF52840 with [the KESTREL firmware](kestrel-node/firmware/nrf52840-hci-usb/README.md) |
-| GPS `no fix` | Needs sky view. Normal indoors |
+| GPS `no fix` | Needs sky view. Normal indoors. While moving the antenna, watch **System**: `heard` and `best … dB-Hz` update every 10 s even without a fix. A fix needs at least 4 satellites, usually at about 30 dB-Hz or better |
 | ADS-B `dump1090 unreachable` | dump1090-fa not running, or it can't find its dongle: `journalctl -u dump1090-fa` |
 
 More ADS-B and RTL-SDR cases (claim errors, 404s, line of sight, the Blog V4 on Bookworm) are in [docs/adsb.md](docs/adsb.md#troubleshooting).
@@ -713,10 +713,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and workflow.
 
 | Suite | Covers | Tests |
 |---|---|---|
-| KESTREL-NODE | Remote ID parser + wire formats, GPS (UBX, survey-in, jamming, altitude), Wi-Fi NAN, Bluetooth HCI, SDR classifier + scanner, ADS-B, settings, MQTT fallback, radio health | 243 |
+| KESTREL-NODE | Remote ID parser + wire formats, GPS (UBX, survey-in, jamming, altitude, signal strength), Wi-Fi NAN, Bluetooth HCI, SDR classifier + scanner, ADS-B, settings, MQTT fallback, radio health | 255 |
 | KESTREL Server | Alert engine, AGL, low-aircraft advisory, trilateration + threat scoring, RF pipeline, flights, registry, Remote ID identity, settings, node watchdog, radio status, notifier, aircraft feed, API key | 198 |
 | Calibration | Engine, collector, config writer | 31 |
-| **Total** | | **472** |
+| **Total** | | **484** |
 
 CI runs all three suites plus the dashboard build on every push.
 
