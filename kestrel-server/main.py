@@ -129,8 +129,8 @@ app.include_router(settings_route.router,  prefix="/api/settings",      tags=["s
 # Aircraft feed for other systems: has its own key (FEED_KEY)
 app.include_router(aircraft.router,       prefix="/api/aircraft",      tags=["aircraft"])
 
-# WebSocket — protected by same API key
-app.include_router(websocket.router, tags=["websocket"], dependencies=_auth)
+# WebSocket: same API key, checked in the route (a browser can't send it as a header)
+app.include_router(websocket.router, tags=["websocket"])
 
 
 @app.get("/health")

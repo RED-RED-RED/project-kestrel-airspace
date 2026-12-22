@@ -232,26 +232,21 @@ The four containers that start together:
 
 ### API authentication
 
-All `/api/*` endpoints and the WebSocket are protected by an optional API key. Authentication is **disabled by default** (safe for trusted LAN deployments). To enable it, set `KESTREL_API_KEY` in `kestrel-server/docker/.env`:
+All `/api/*` endpoints and the WebSocket are protected by an optional API key. Authentication is **disabled by default** (safe for trusted LAN deployments). To enable it, set `KESTREL_API_KEY` in `kestrel-server/docker/.env` and restart the server:
 
-```env
-KESTREL_API_KEY=your-secret-key-here
+```bash
+echo "KESTREL_API_KEY=$(openssl rand -hex 24)" >> kestrel-server/docker/.env
+make server-rebuild
 ```
 
-Once set, every request must include the key as a header:
+- **Dashboard:** asks for the key the first time it's opened in a browser and remembers it there. **System → Settings → Forget key in this browser** removes it. Don't put the key in the dashboard's build settings: anyone who can open the page can read the built files.
+- **Everything else:** send it as a header, `X-Api-Key: <key>`. `scripts/healthcheck.py` and `calibration/calibrate.py` take `--api-key`; both, and `scripts/update-doc-list.sh`, also read `KESTREL_API_KEY` from the environment.
+- **WebSocket (`/ws`):** send the same header, or `{"type": "auth", "key": "<key>"}` as the first message within 5 seconds. A refused connection closes with code 4401.
+- **Aircraft feed (`/api/aircraft`):** also accepts its own key, `KESTREL_FEED_KEY`, which opens nothing else ([docs/adsb.md](docs/adsb.md#feed-for-other-systems-kestrel-live)).
 
-```
-X-Api-Key: your-secret-key-here
-```
+The key travels in plain HTTP, so from outside your LAN use Tailscale, WireGuard or an HTTPS proxy.
 
 The `/health` endpoint is always unauthenticated. It returns server CPU/memory/disk usage, database connectivity status, MQTT reachability (based on last node heartbeat), and online/total node counts — used by the KESTREL Server Health panel.
-
-If you are running KESTREL from the same origin (via Nginx reverse proxy), add the key to the dashboard's build environment so it is included in API calls:
-
-```env
-# kestrel-dashboard/.env.production
-VITE_API_KEY=your-secret-key-here
-```
 
 > **Recommendation:** Enable API key auth whenever KESTREL Server is reachable from outside your local network, such as over Tailscale, WireGuard VPN, or a public interface.
 

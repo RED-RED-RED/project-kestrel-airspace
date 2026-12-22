@@ -5,6 +5,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+import { apiFetch, apiDownload } from '../auth'
+import { esc } from '../escape'
 import { colors } from '../theme/colors'
 import { useUnits, fmtAlt, fmtSpeed, RF_SIGNAL_LABELS } from '../store/useStore'
 
@@ -60,6 +62,7 @@ export default function FlightHistory() {
   const [detail, setDetail]       = useState(null)
   const [idx, setIdx]             = useState(0)
   const [playing, setPlaying]     = useState(false)
+  const [exportErr, setExportErr] = useState('')
 
   const mapRef = useRef(null)
   const leaflet = useRef(null)
@@ -73,8 +76,8 @@ export default function FlightHistory() {
     const q = new URLSearchParams({ range, compliant })
     if (node) q.set('node', node)
     if (minThreat !== 'all') q.set('min_threat', minThreat)
-    fetch(`/api/flights?${q}`).then(r => r.json()).then(j => { if (alive) setFlights(j.flights || []) }).catch(() => {})
-    fetch(`/api/flights/rf-contacts?range=${range}&dark_only=true`).then(r => r.json())
+    apiFetch(`/api/flights?${q}`).then(r => r.json()).then(j => { if (alive) setFlights(j.flights || []) }).catch(() => {})
+    apiFetch(`/api/flights/rf-contacts?range=${range}&dark_only=true`).then(r => r.json())
       .then(j => { if (alive) setRf(j.contacts || []) }).catch(() => {})
     return () => { alive = false }
   }, [range, compliant, node, minThreat])
@@ -84,10 +87,16 @@ export default function FlightHistory() {
     if (!selId) { setDetail(null); return }
     let alive = true
     setPlaying(false)
-    fetch(`/api/flights/${encodeURIComponent(selId)}`).then(r => r.json())
+    apiFetch(`/api/flights/${encodeURIComponent(selId)}`).then(r => r.json())
       .then(j => { if (alive) { setDetail(j); setIdx((j.path?.length || 1) - 1) } }).catch(() => {})
     return () => { alive = false }
   }, [selId])
+
+  function exportFlight(fmt) {
+    apiDownload(`/api/flights/${encodeURIComponent(selId)}/export?format=${fmt}`, `flight.${fmt}`)
+      .catch(e => setExportErr(`Export failed: ${e.message}`))
+    setExportErr('')
+  }
 
   // nodes present across flights (for the filter dropdown)
   const nodeOptions = useMemo(() => {
@@ -135,7 +144,7 @@ export default function FlightHistory() {
     }
     for (const nd of detail.nodes || []) {
       const nm = L.circleMarker([nd.lat, nd.lon], { radius: 4, color: colors.olive, fillColor: colors.olive, fillOpacity: 0.8 })
-        .bindTooltip(`Node ${nd.node_id}`).addTo(map)
+        .bindTooltip(`Node ${esc(nd.node_id)}`).addTo(map)
       layers.current.push(nm)
     }
     const mover = L.circleMarker(pts[0], { radius: 5, color: '#fff', weight: 2, fillColor: colors.steelBlue, fillOpacity: 1 }).addTo(map)
@@ -247,8 +256,9 @@ export default function FlightHistory() {
                 <span className="fh-d-meta">{[detail.make, detail.model].filter(Boolean).join(' ') || detail.ua_type || ''} · {fmtTime(detail.start)} · {fmtDur(detail.duration_s)}</span>
               </div>
               <div className="fh-export">
+                {exportErr && <span className="fh-d-meta">{exportErr}</span>}
                 {['gpx', 'kml', 'csv'].map(fmt => (
-                  <a key={fmt} className="fh-chip" href={`/api/flights/${encodeURIComponent(selId)}/export?format=${fmt}`} download>{fmt.toUpperCase()}</a>
+                  <button key={fmt} className="fh-chip" onClick={() => exportFlight(fmt)}>{fmt.toUpperCase()}</button>
                 ))}
               </div>
             </div>

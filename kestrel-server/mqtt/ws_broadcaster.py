@@ -31,7 +31,7 @@ class _ConnectionManager:
         self._lock = asyncio.Lock()
 
     async def connect(self, ws: WebSocket):
-        await ws.accept()
+        """Start sending to a client that is accepted and allowed in."""
         async with self._lock:
             self._connections.add(ws)
         log.info(f"WS client connected. Total: {len(self._connections)}")

@@ -6,6 +6,7 @@ import { useStore, selectActiveDrones, selectAllNodes, selectRfContacts, selectA
          RF_SIGNAL_LABELS, RF_BAND_LABELS, useUnits, fmtAgl, aglNote, fmtSpeed, fmtDist,
          fmtAltFt, fmtSpeedKt } from '../store/useStore'
 import { colors } from '../theme/colors'
+import { esc, safe } from '../escape'
 
 // Crewed aircraft (ADS-B) read as quiet traffic, not threats — a muted sky tone,
 // deliberately distinct from the round drone markers and diamond RF markers.
@@ -24,6 +25,7 @@ function rfEscalated(c) {
   return c.correlated === false && (c.threat_score ?? 0) >= 40
 }
 function rfIcon(c) {
+  c = safe(c)
   const color = rfColor(c)
   const label = RF_SIGNAL_LABELS[c.signal_type] || c.signal_type || 'RF'
   // A diamond, distinct from the round drone markers, with the signal label.
@@ -40,6 +42,7 @@ function rfIcon(c) {
   return L.divIcon({ html, className:'', iconSize:[14,28], iconAnchor:[7,7], popupAnchor:[0,-16] })
 }
 function rfPopupHtml(c, imperial) {
+  c = safe(c)
   const color = rfColor(c)
   const corr = rfEscalated(c)
     ? `<span style="color:${colors.threatHigh}">NO Remote ID — possible non-compliant drone</span>`
@@ -68,6 +71,7 @@ function rfPopupHtml(c, imperial) {
 // normally; a low aircraft (one with an open deconfliction advisory) flips to
 // red, pulses, and tags "⚠" — the one place this layer is allowed to be loud.
 function aircraftIcon(ac, low = false) {
+  ac = safe(ac)
   const color = low ? colors.threatHigh : AC_COLOR
   const rot   = ac.track ?? 0
   const label = ac.callsign || ac.icao || ''
@@ -91,6 +95,7 @@ function aircraftIcon(ac, low = false) {
 }
 
 function aircraftPopupHtml(ac, imperial = false, low = false) {
+  ac = safe(ac)
   const color = low ? colors.threatHigh : AC_COLOR
   const label = ac.callsign || ac.icao || 'aircraft'
   const agl   = ac.agl_ft == null ? '—' : '~' + fmtAltFt(Math.max(ac.agl_ft, 0), imperial)
@@ -175,6 +180,7 @@ function operatorIcon(far = false) {
 }
 
 function operatorPopupHtml(drone, imperial = false, distKm = null) {
+  drone = safe(drone)
   const far = distKm != null && distKm > OPERATOR_FAR_KM
   const dist = distKm == null ? '' :
     `<div><span style="color:${colors.textMuted}">DIST  </span>` +
@@ -240,6 +246,7 @@ function reticleColor(d) {
 
 // ── Drone popup ────────────────────────────────────────────────────────────
 function dronePopupHtml(drone, imperial = false) {
+  drone = safe(drone)
   const s = drone.threat_score
   const sc = s >= 70 ? colors.threatHigh : s >= 40 ? colors.threatMed : colors.threatLow
   const rid = drone.has_valid_rid
@@ -574,10 +581,10 @@ export default function MapView() {
 
         if (mlatMarkRef.current[id]) {
           mlatMarkRef.current[id].setLatLng(mll).setIcon(mlatIcon(spoof))
-          mlatMarkRef.current[id].setTooltipContent(`MLAT — ${id}<br/>Δ${fmtDist(drone.mlat_mismatch_m, imperial)} mismatch`)
+          mlatMarkRef.current[id].setTooltipContent(`MLAT — ${esc(id)}<br/>Δ${fmtDist(drone.mlat_mismatch_m, imperial)} mismatch`)
         } else {
           mlatMarkRef.current[id] = L.marker(mll, { icon:mlatIcon(spoof), zIndexOffset:5 })
-            .bindTooltip(`MLAT — ${id}<br/>Δ${fmtDist(drone.mlat_mismatch_m, imperial)} mismatch`, {
+            .bindTooltip(`MLAT — ${esc(id)}<br/>Δ${fmtDist(drone.mlat_mismatch_m, imperial)} mismatch`, {
               direction:'top', opacity:0.9
             }).addTo(map)
         }
@@ -698,8 +705,8 @@ export default function MapView() {
       const popupHtml = `
         <div style="font-family:var(--mono);font-size:10px;line-height:1.7;">
           <div style="font-family:var(--cond);font-weight:700;font-size:13px;
-            color:${colors.steelBlueLight};margin-bottom:4px;text-transform:uppercase;">${node.node_id}</div>
-          <div style="color:${node.status==='online'?colors.nodeOnline:colors.threatHigh}">${node.status?.toUpperCase()}</div>
+            color:${colors.steelBlueLight};margin-bottom:4px;text-transform:uppercase;">${esc(node.node_id)}</div>
+          <div style="color:${node.status==='online'?colors.nodeOnline:colors.threatHigh}">${esc(node.status?.toUpperCase())}</div>
           <div style="color:${colors.textMuted}">CPU ${node.cpu_pct?.toFixed(0)||'—'}% MEM ${node.mem_pct?.toFixed(0)||'—'}%</div>
           <div style="color:${colors.textMuted}">${node.lat?.toFixed(5)}, ${node.lon?.toFixed(5)}</div>
         </div>`

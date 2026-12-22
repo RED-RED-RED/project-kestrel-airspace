@@ -9,12 +9,12 @@ reads one can read this. If no node is sending ADS-B it answers 503 rather than
 an empty list: "no aircraft" and "no receiver" must not look the same.
 """
 
-import secrets
 import time
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 
 from core.aircraft_store import aircraft_store
+from core.auth import key_matches
 from core.config import get_settings
 
 router = APIRouter()
@@ -26,8 +26,8 @@ async def require_feed_key(x_api_key: str = Header(default="")) -> None:
     """FEED_KEY opens this feed and nothing else. The main API key works too.
     With neither set the feed is open, like the rest of the API."""
     settings = get_settings()
-    keys = [k for k in (settings.feed_key, settings.api_key) if k]
-    if keys and not any(secrets.compare_digest(x_api_key.encode(), k.encode()) for k in keys):
+    keys = (settings.feed_key, settings.api_key)
+    if any(keys) and not key_matches(x_api_key, *keys):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing feed key",

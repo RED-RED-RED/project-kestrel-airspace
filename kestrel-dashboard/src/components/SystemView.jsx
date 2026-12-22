@@ -2,6 +2,7 @@
 // System health: live status cards + historical cpu/mem/disk/temp charts for
 // every node and the server, on one page. Future home for GUI settings.
 import { useEffect, useRef, useState } from 'react'
+import { apiFetch } from '../auth'
 import { colors } from '../theme/colors'
 import SettingsPanel from './SettingsPanel'
 import { useStore } from '../store/useStore'
@@ -122,7 +123,7 @@ export default function SystemView() {
     let alive = true
     async function load() {
       try {
-        const res = await fetch(`/api/system/health/history?range=${range}`)
+        const res = await apiFetch(`/api/system/health/history?range=${range}`)
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const j = await res.json()
         if (alive) { setData(j); setErr(null) }

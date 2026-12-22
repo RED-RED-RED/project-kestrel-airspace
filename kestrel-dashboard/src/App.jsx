@@ -10,6 +10,7 @@ import ThreatPanel from './components/ThreatPanel'
 import SystemView  from './components/SystemView'
 import FlightHistory from './components/FlightHistory'
 import Registry    from './components/Registry'
+import KeyPrompt   from './components/KeyPrompt'
 
 const css = `
 .app-shell {
@@ -39,8 +40,11 @@ const css = `
 export default function App() {
   const connect     = useStore(s => s.connect)
   const activePanel = useStore(s => s.activePanel)
+  const authNeeded  = useStore(s => s.authNeeded)
 
   useEffect(() => { connect() }, [connect])
+
+  if (authNeeded) return <KeyPrompt />
 
   // Threats, System, Flights and Registry take full width — hide right panel
   const fullMain = activePanel === 'threats' || activePanel === 'system' ||

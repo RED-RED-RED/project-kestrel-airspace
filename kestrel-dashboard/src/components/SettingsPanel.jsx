@@ -1,9 +1,12 @@
 // src/components/SettingsPanel.jsx
 // GUI for the live-editable server settings (notifications, live-map windows)
-// plus a read-only view of the rest. No auth — trusted-LAN deployment.
+// plus a read-only view of the rest.
 import { useEffect, useMemo, useState } from 'react'
+import { apiFetch, getKey } from '../auth'
+import { useStore } from '../store/useStore'
 
 export default function SettingsPanel() {
+  const forgetKey = useStore(s => s.forgetKey)
   const [snap, setSnap] = useState(null)
   const [dirty, setDirty] = useState({})
   const [saving, setSaving] = useState(false)
@@ -15,13 +18,14 @@ export default function SettingsPanel() {
 
   async function load() {
     try {
-      const r = await fetch('/api/settings')
+      const r = await apiFetch('/api/settings')
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
       setSnap(await r.json())
     } catch { setMsg('Could not load settings') }
   }
   async function loadRid() {
     try {
-      const r = await fetch('/api/system/rid-identity')
+      const r = await apiFetch('/api/system/rid-identity')
       setRid(await r.json())
     } catch { /* non-fatal */ }
   }
@@ -30,13 +34,13 @@ export default function SettingsPanel() {
   async function rebuildRid() {
     setRidBusy(true); setRidMsg('Starting FAA scrape…')
     try {
-      const r = await fetch('/api/system/rid-identity/rebuild', { method: 'POST' })
+      const r = await apiFetch('/api/system/rid-identity/rebuild', { method: 'POST' })
       const j = await r.json()
       if (!j.ok) { setRidMsg(`✗ ${j.error || 'could not start'}`); setRidBusy(false); return }
       // Poll progress until the build finishes.
       const poll = setInterval(async () => {
         try {
-          const s = await (await fetch('/api/system/rid-identity')).json()
+          const s = await (await apiFetch('/api/system/rid-identity')).json()
           setRid(s)
           const b = s.build || {}
           if (b.building) {
@@ -64,7 +68,7 @@ export default function SettingsPanel() {
     if (Object.keys(dirty).length === 0) { setMsg('Nothing to save'); return }
     setSaving(true); setMsg('')
     try {
-      const r = await fetch('/api/settings', {
+      const r = await apiFetch('/api/settings', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(dirty),
       })
@@ -78,7 +82,7 @@ export default function SettingsPanel() {
   async function sendTest() {
     setTestMsg('Sending…')
     try {
-      const r = await fetch('/api/notify/test', { method: 'POST' })
+      const r = await apiFetch('/api/notify/test', { method: 'POST' })
       const j = await r.json()
       setTestMsg(j.sent ? '✓ Test push sent' : `✗ ${j.detail || 'failed'}`)
     } catch { setTestMsg('✗ request failed') }
@@ -145,6 +149,15 @@ export default function SettingsPanel() {
         {msg && <span className="st-msg">{msg}</span>}
         <span className="st-hint">applies live — no redeploy</span>
       </div>
+
+      {getKey() && (
+        <div className="st-group">
+          <div className="st-group-head">
+            API key
+            <button className="st-test" onClick={forgetKey}>Forget key in this browser</button>
+          </div>
+        </div>
+      )}
 
       <div className="st-group">
         <div className="st-group-head">Read-only (set in .env, needs redeploy)</div>

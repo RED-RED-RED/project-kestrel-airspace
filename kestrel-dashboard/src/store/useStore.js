@@ -1,8 +1,10 @@
 // src/store/useStore.js
 import { create } from 'zustand'
+import { apiFetch, getKey, saveKey, onDenied } from '../auth'
 
 const WS_URL = (window.location.protocol === 'https:' ? 'wss://' : 'ws://')
   + window.location.host + '/ws'
+const WS_UNAUTHORIZED = 4401      // same code as the server's websocket.py
 
 // ── Threat helpers ─────────────────────────────────────────────────────────
 export const threatColor = (score) => {
@@ -42,6 +44,8 @@ export const useStore = create((set, get) => ({
   wsStatus:  'disconnected',
   wsRetries: 0,
   _ws:       null,
+  authNeeded: false,      // the server wants an API key we don't have (or refused ours)
+  authError:  '',
 
   // ── Live data ───────────────────────────────────────────────────────────
   drones:        {},      // drone_id → DroneTrack (includes threat + mlat fields)
@@ -74,29 +78,54 @@ export const useStore = create((set, get) => ({
 
   // ── WebSocket ───────────────────────────────────────────────────────────
   connect() {
-    if (get().wsStatus === 'connected') return
+    if (get().wsStatus !== 'disconnected') return
     set({ wsStatus: 'connecting' })
     const ws = new WebSocket(WS_URL)
 
+    let ready = false
+    set({ _ws: ws })
+
     ws.onopen = () => {
-      set({ wsStatus: 'connected', wsRetries: 0, _ws: ws })
-      get()._startThreatPoll()
-      get()._startHealthPoll()
-      get()._seedPacketFeed()
+      const key = getKey()
+      if (key) ws.send(JSON.stringify({ type: 'auth', key }))    // ignored if the server has no key
     }
     ws.onmessage = (e) => {
+      if (!ready) {                                              // first message: we're let in
+        ready = true
+        set({ wsStatus: 'connected', wsRetries: 0, authNeeded: false, authError: '' })
+        get()._startThreatPoll()
+        get()._startHealthPoll()
+        get()._seedPacketFeed()
+      }
       try { get()._handleMessage(JSON.parse(e.data)) }
       catch {}
     }
-    ws.onclose = () => {
+    ws.onclose = (e) => {
       set({ wsStatus: 'disconnected', _ws: null })
       get()._stopThreatPoll()
       get()._stopHealthPoll()
+      if (e.code === WS_UNAUTHORIZED) {                          // wait for a key instead of retrying
+        set({ authNeeded: true, authError: getKey() ? 'That key was not accepted.' : '' })
+        return
+      }
+      if (get().authNeeded) set({ authError: 'Could not reach the server. Retrying…' })
       const retries = get().wsRetries
       const delay = Math.min(1000 * Math.pow(2, retries), 30000)
       setTimeout(() => { set({ wsRetries: retries + 1 }); get().connect() }, delay)
     }
     ws.onerror = () => ws.close()
+  },
+
+  submitKey(key) {
+    saveKey(key)
+    set({ authError: '', wsRetries: 0 })
+    get().connect()
+  },
+
+  // Forget the key in this browser. Reconnecting without it brings up the prompt.
+  forgetKey() {
+    saveKey('')
+    get()._ws?.close()
   },
 
   disconnect() {
@@ -212,7 +241,7 @@ export const useStore = create((set, get) => ({
     get()._stopThreatPoll()
     const tick = async () => {
       try {
-        const res = await fetch('/api/analysis/threats?limit=100')
+        const res = await apiFetch('/api/analysis/threats?limit=100')
         if (!res.ok) return
         const rows = await res.json()
         const td = {}
@@ -270,7 +299,7 @@ export const useStore = create((set, get) => ({
   // ── Seed packet feed from DB on connect ─────────────────────────────────
   async _seedPacketFeed() {
     try {
-      const res = await fetch('/api/detections?limit=150')
+      const res = await apiFetch('/api/detections?limit=150')
       if (!res.ok) return
       const rows = await res.json()
       const packets = rows.map(r => ({
@@ -291,7 +320,7 @@ export const useStore = create((set, get) => ({
     } catch {}
     // Seed RF contacts so the RF layer isn't empty until the first live_state.
     try {
-      const res = await fetch('/api/rf/contacts?active_only=true&limit=200')
+      const res = await apiFetch('/api/rf/contacts?active_only=true&limit=200')
       if (res.ok) {
         const rows = await res.json()
         const rfContacts = {}
@@ -308,11 +337,11 @@ export const useStore = create((set, get) => ({
     const alert = get().alerts.find(a => a.id === id)
     set(s => ({ alerts: s.alerts.map(a => a.id === id ? { ...a, acknowledged: true } : a) }))
     if (alert?.ref_id) get().dismissContact(alert.ref_id)
-    try { await fetch(`/api/alerts/${id}/acknowledge`, { method: 'POST' }) } catch {}
+    try { await apiFetch(`/api/alerts/${id}/acknowledge`, { method: 'POST' }) } catch {}
   },
   async acknowledgeAll() {
     set(s => ({ alerts: s.alerts.map(a => ({ ...a, acknowledged: true })) }))
-    try { await fetch('/api/alerts/acknowledge-all', { method: 'POST' }) } catch {}
+    try { await apiFetch('/api/alerts/acknowledge-all', { method: 'POST' }) } catch {}
   },
 
   // ── UI actions ───────────────────────────────────────────────────────────
@@ -323,6 +352,9 @@ export const useStore = create((set, get) => ({
   toggleMlatLayer()     { set(s => ({ showMlatLayer: !s.showMlatLayer })) },
   toggleAircraftLayer() { set(s => ({ showAircraftLayer: !s.showAircraftLayer })) },
 }))
+
+// A refused key on any /api call: drop the live connection, which then asks for the key
+onDenied(() => useStore.getState()._ws?.close())
 
 // ── Selectors ──────────────────────────────────────────────────────────────
 

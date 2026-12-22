@@ -206,12 +206,20 @@ def parse_csv_track(path: str) -> list[TruthPoint]:
 
 # ── Server detection fetcher ──────────────────────────────────────────────
 
+def _headers(api_key: str) -> dict:
+    h = {"Accept": "application/json"}
+    if api_key:
+        h["X-Api-Key"] = api_key
+    return h
+
+
 def fetch_detections_from_api(
     server_url: str,
     drone_id: str,
     start_ts: float,
     end_ts: float,
     limit: int = 5000,
+    api_key: str = "",
 ) -> list[dict]:
     """
     Fetch detection records from the server REST API for the calibration window.
@@ -231,7 +239,7 @@ def fetch_detections_from_api(
     url = f"{server_url}/api/detections?{params}"
 
     log.info(f"Fetching detections: {url}")
-    req = Request(url, headers={"Accept": "application/json"})
+    req = Request(url, headers=_headers(api_key))
     with urlopen(req, timeout=30) as resp:
         data = json.loads(resp.read())
 
@@ -239,10 +247,10 @@ def fetch_detections_from_api(
     return data
 
 
-def fetch_nodes_from_api(server_url: str) -> list[dict]:
+def fetch_nodes_from_api(server_url: str, api_key: str = "") -> list[dict]:
     """Fetch node positions from the server."""
     url = f"{server_url}/api/nodes"
-    with urlopen(Request(url, headers={"Accept": "application/json"}), timeout=10) as r:
+    with urlopen(Request(url, headers=_headers(api_key)), timeout=10) as r:
         return json.loads(r.read())
 
 

@@ -10,6 +10,9 @@ Clients connect to ws://<server>/ws and receive:
 
 The live_state loop runs as a per-connection task so each client gets
 independent timing without blocking the MQTT subscriber.
+
+When an API key is set, the client must send it first, as an X-Api-Key header or as
+the message {"type": "auth", "key": "..."}. Otherwise it is closed with code 4401.
 """
 
 import asyncio
@@ -19,6 +22,7 @@ import time
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from core import auth
 from core.config import get_settings
 from core import runtime_settings as rt
 from core.aircraft_store import aircraft_store
@@ -29,9 +33,30 @@ log = logging.getLogger("ws-route")
 router = APIRouter()
 settings = get_settings()
 
+WS_UNAUTHORIZED = 4401      # close code the dashboard reads as "ask for the key"
+AUTH_WAIT_S = 5.0
+
+
+async def _authorised(ws: WebSocket) -> bool:
+    key = auth.get_settings().api_key
+    if not key or auth.key_matches(ws.headers.get("x-api-key", ""), key):
+        return True
+    try:
+        msg = json.loads(await asyncio.wait_for(ws.receive_text(), AUTH_WAIT_S))
+    except (asyncio.TimeoutError, ValueError):
+        return False
+    return isinstance(msg, dict) and msg.get("type") == "auth" and auth.key_matches(str(msg.get("key", "")), key)
+
 
 @router.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
+    await ws.accept()
+    try:
+        if not await _authorised(ws):
+            await ws.close(WS_UNAUTHORIZED)
+            return
+    except WebSocketDisconnect:
+        return
     manager = get_manager()
     await manager.connect(ws)
 

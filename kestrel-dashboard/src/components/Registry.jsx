@@ -2,6 +2,7 @@
 // Drone registry: every drone ever seen, with make/model, an editable category
 // (which drives alert suppress/escalate), and a timestamped notes log.
 import { useEffect, useMemo, useState } from 'react'
+import { apiFetch } from '../auth'
 import { colors } from '../theme/colors'
 
 // Category key -> badge color. Keys come from the server's category ladder.
@@ -35,23 +36,23 @@ export default function Registry() {
 
   async function loadList() {
     try {
-      const j = await (await fetch('/api/registry')).json()
+      const j = await (await apiFetch('/api/registry')).json()
       setDrones(j.drones || []); setErr(null)
     } catch (e) { setErr(String(e.message || e)) }
   }
   async function loadDetail(id) {
-    try { setDetail(await (await fetch(`/api/registry/${encodeURIComponent(id)}`)).json()) }
+    try { setDetail(await (await apiFetch(`/api/registry/${encodeURIComponent(id)}`)).json()) }
     catch { setDetail(null) }
   }
   useEffect(() => {
-    fetch('/api/registry/categories').then(r => r.json()).then(j => setCats(j.categories || [])).catch(() => {})
+    apiFetch('/api/registry/categories').then(r => r.json()).then(j => setCats(j.categories || [])).catch(() => {})
     loadList()
   }, [])
   useEffect(() => { if (selId) loadDetail(selId) }, [selId])
 
   async function setCategory(id, category) {
     try {
-      await fetch(`/api/registry/${encodeURIComponent(id)}`, {
+      await apiFetch(`/api/registry/${encodeURIComponent(id)}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ category }),
       })
@@ -64,7 +65,7 @@ export default function Registry() {
     const body = noteDraft.trim()
     if (!body) return
     try {
-      const j = await (await fetch(`/api/registry/${encodeURIComponent(id)}/notes`, {
+      const j = await (await apiFetch(`/api/registry/${encodeURIComponent(id)}/notes`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ body }),
       })).json()

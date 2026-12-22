@@ -48,6 +48,7 @@ Output
 
 import argparse
 import logging
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -94,6 +95,8 @@ def main():
 
     # ── Source ────────────────────────────────────────────────────────────
     parser.add_argument("--server",    required=True, help="Server base URL, e.g. http://192.168.1.100:8000")
+    parser.add_argument("--api-key",   default=os.environ.get("KESTREL_API_KEY", ""),
+                        help="API key, if KESTREL_API_KEY is set on the server")
     parser.add_argument("--drone-id",  required=True, help="Drone ID as it appears in RID broadcasts")
 
     # GPS truth source (mutually exclusive)
@@ -176,7 +179,7 @@ def main():
     print(f"\n{DIM('Fetching data from server...')}")
 
     try:
-        nodes = fetch_nodes_from_api(args.server)
+        nodes = fetch_nodes_from_api(args.server, args.api_key)
     except Exception as e:
         print(RED(f"Error: could not reach server — {e}"))
         sys.exit(1)
@@ -194,7 +197,7 @@ def main():
 
     try:
         detections = fetch_detections_from_api(
-            args.server, args.drone_id, start_ts, end_ts
+            args.server, args.drone_id, start_ts, end_ts, api_key=args.api_key
         )
     except Exception as e:
         print(RED(f"Error: failed to fetch detections — {e}"))
