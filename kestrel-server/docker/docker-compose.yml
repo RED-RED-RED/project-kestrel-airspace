@@ -73,6 +73,17 @@ services:
       MQTT_PASSWORD: ${MQTT_PASSWORD:-changeme}
       API_KEY:       ${KESTREL_API_KEY:-}      # everything under /api, and /ws
       FEED_KEY:      ${KESTREL_FEED_KEY:-}     # GET /api/aircraft only
+      # Defaults for the dashboard's Settings > Notifications, which wins once changed there
+      PUSHOVER_ENABLED:        ${PUSHOVER_ENABLED:-false}
+      PUSHOVER_TOKEN:          ${PUSHOVER_TOKEN:-}
+      PUSHOVER_USER:           ${PUSHOVER_USER:-}
+      PUSHOVER_MIN_LEVEL:      ${PUSHOVER_MIN_LEVEL:-medium}
+      PUSHOVER_COOLDOWN_S:     ${PUSHOVER_COOLDOWN_S:-600}
+      PUSHOVER_MAX_PER_HOUR:   ${PUSHOVER_MAX_PER_HOUR:-30}
+      PUSHOVER_EMERGENCY_CATEGORIES: ${PUSHOVER_EMERGENCY_CATEGORIES:-}
+      PUSHOVER_HEALTH_ENABLED: ${PUSHOVER_HEALTH_ENABLED:-true}
+      PUSHOVER_TEMP_CRIT_C:    ${PUSHOVER_TEMP_CRIT_C:-80}
+      PUSHOVER_DISK_CRIT_PCT:  ${PUSHOVER_DISK_CRIT_PCT:-95}
     ports:
       - "8000:8000"
     healthcheck:

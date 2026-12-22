@@ -35,6 +35,7 @@ settings = get_settings()
 
 WS_UNAUTHORIZED = 4401      # close code the dashboard reads as "ask for the key"
 AUTH_WAIT_S = 5.0
+RETRY_S = 2.0               # after a snapshot fails
 
 
 async def _authorised(ws: WebSocket) -> bool:
@@ -85,17 +86,28 @@ async def _live_state_pusher(ws: WebSocket):
 
     A query_running guard prevents a new DB query from starting if the previous
     one hasn't finished yet — this stops connection-pool exhaustion when the DB
-    is slow.
+    is slow. If a snapshot can't be built (database down) it keeps trying, so the
+    dashboard recovers by itself once the database is back.
     """
     interval = settings.ws_broadcast_interval_ms / 1000.0
     query_running = False
+    failing = False
 
     while True:
         if not query_running:
             try:
                 query_running = True
                 state = await _build_live_state()
+            except Exception as e:
+                if not failing:
+                    log.warning(f"Live state unavailable, retrying: {e}")
+                failing = True
+                await asyncio.sleep(RETRY_S)
+                continue
+            finally:
                 query_running = False
+            failing = False
+            try:
                 await ws.send_json({"type": "live_state", "payload": state})
             except Exception:
                 break   # Connection is gone

@@ -4,6 +4,11 @@ tests/test_api_key.py
 KESTREL_API_KEY: every /api route and the live WebSocket refuse callers without
 it, and nothing changes when it isn't set.
 """
+import os
+import re
+import subprocess
+import sys
+
 import pytest
 import yaml
 from pathlib import Path
@@ -96,3 +101,41 @@ def test_compose_passes_the_keys_to_the_server():
     env = yaml.safe_load(path.read_text())["services"]["kestrel-server"]["environment"]
     assert env["API_KEY"] == "${KESTREL_API_KEY:-}"
     assert env["FEED_KEY"] == "${KESTREL_FEED_KEY:-}"
+
+
+def test_websocket_recovers_when_the_database_comes_back(client, monkeypatch):
+    c, settings = client
+    settings.api_key = ""
+    calls = []
+
+    async def state():
+        calls.append(1)
+        if len(calls) < 3:
+            raise RuntimeError("database down")
+        return {"drones": []}
+    monkeypatch.setattr(ws_route, "_build_live_state", state)
+    monkeypatch.setattr(ws_route, "RETRY_S", 0.01)
+    with c.websocket_connect("/ws") as ws:
+        assert ws.receive_json()["type"] == "live_state"
+    assert len(calls) >= 3
+
+
+@pytest.mark.parametrize("key,status", [("", 200), (KEY, 404)])
+def test_api_browser_is_off_when_a_key_is_set(key, status):
+    code = ("import main; from fastapi.testclient import TestClient; c = TestClient(main.app); "
+            "print([c.get(p).status_code for p in ('/docs', '/redoc', '/openapi.json')])")
+    out = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parents[1], text=True,
+                         capture_output=True, check=True, env={**os.environ, "API_KEY": key})
+    assert out.stdout.strip().endswith(str([status] * 3))
+
+
+def test_compose_passes_pushover_settings_with_the_same_defaults():
+    path = Path(__file__).parents[1] / "docker" / "docker-compose.yml"
+    env = yaml.safe_load(path.read_text())["services"]["kestrel-server"]["environment"]
+    example = (path.parent / ".env.example").read_text()
+    names = set(re.findall(r"^#? ?(PUSHOVER_[A-Z_]+)=", example, re.M))
+    assert names and names <= set(env)
+    given = {n.lower(): re.fullmatch(r"\$\{" + n + r":-(.*)\}", env[n]).group(1) for n in names}
+    defaults, ours = Settings(_env_file=None), Settings(_env_file=None, **given)
+    for n in given:
+        assert getattr(ours, n) == getattr(defaults, n), n

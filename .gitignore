@@ -30,6 +30,7 @@ kestrel-dashboard/dist/
 
 # ── OS / editor ────────────────────────────────────────────────
 .DS_Store
+desktop.ini
 Thumbs.db
 *.bak_*
 .vscode/
@@ -39,3 +40,7 @@ Thumbs.db
 # KESTREL dashboard build-time secrets (CARTO key)
 kestrel-dashboard/.env.local
 kestrel-dashboard/.env.*.local
+
+# Nordic's flashing tool: download it from nordicsemi.com, don't commit it
+nrfutil.exe
+kestrel-node/firmware/nrf52840-hci-usb/local/

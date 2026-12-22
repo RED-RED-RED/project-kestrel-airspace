@@ -37,6 +37,8 @@ async def require_feed_key(x_api_key: str = Header(default="")) -> None:
 
 def to_feed(ac: dict, now: float) -> dict:
     """One stored aircraft -> aircraft.json fields (absent values left out)."""
+    held = max(0.0, now - ac["updated"])
+    seen_pos = ac.get("seen_pos")
     out = {
         "hex":       ac["icao"],
         "flight":    ac.get("callsign"),
@@ -51,7 +53,8 @@ def to_feed(ac: dict, now: float) -> dict:
         "category":  ac.get("category"),
         "rssi":      ac.get("rssi"),
         # Age when the node reported it, plus how long we have held it
-        "seen":      round((ac.get("seen") or 0.0) + max(0.0, now - ac["updated"]), 1),
+        "seen":      round((ac.get("seen") or 0.0) + held, 1),
+        "seen_pos":  None if seen_pos is None else round(seen_pos + held, 1),
         "node":      ac.get("node_id"),
     }
     return {k: v for k, v in out.items() if v is not None}

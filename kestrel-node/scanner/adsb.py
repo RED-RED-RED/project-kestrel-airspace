@@ -78,6 +78,7 @@ class ADSBScanner:
             "vert_rate": ac.get("baro_rate", ac.get("geom_rate")),  # ft/min
             "on_ground": on_ground,
             "seen":      ac.get("seen"),                             # s since last msg
+            "seen_pos":  ac.get("seen_pos"),                         # s since last position
             "rssi":      ac.get("rssi"),                             # dBFS
             "category":  ac.get("category"),                         # A7 = helicopter
         }

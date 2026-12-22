@@ -1,8 +1,9 @@
 # ADS-B (crewed-aircraft awareness)
 
-> **Requires a second RTL-SDR.** ADS-B needs its own dongle pinned to 1090 MHz
-> full-time. It cannot share the RTL-SDR that runs the sub-GHz band scan. Until
-> that second radio is installed, leave `adsb.enabled: false`; the dashboard's
+> **Needs an RTL-SDR of its own.** ADS-B keeps a dongle on 1090 MHz full-time, so
+> it can't share the one that runs the sub-GHz band scan. A node that does both
+> needs two; a node without the band scan, like the [mini node](mini-node.md),
+> needs just one and no serial number. Until it's fitted, leave `adsb.enabled: false`; the dashboard's
 > ADS-B layer just shows `ON · 0` and nothing alerts.
 
 KESTREL can show crewed aircraft alongside drones by ingesting ADS-B. The node
@@ -128,8 +129,9 @@ The feed has its own key, which opens nothing else. On the KESTREL server, set i
 `kestrel-server/docker/.env` and rebuild:
 
 ```bash
-echo "KESTREL_FEED_KEY=$(openssl rand -hex 24)" >> kestrel-server/docker/.env
-make server-rebuild
+echo "KESTREL_FEED_KEY=$(openssl rand -hex 24)" | sudo tee -a kestrel-server/docker/.env >/dev/null
+sudo make server-rebuild
+sudo grep KESTREL_FEED_KEY kestrel-server/docker/.env
 ```
 
 On the KESTREL LIVE server, in `/etc/suas/suas.env`, then restart `suas-app`:
@@ -145,8 +147,9 @@ ADSB_BACKUP=1
 Check it from the KESTREL LIVE server:
 `curl -s -H "X-Api-Key: <key>" http://<Tailscale IP>:8000/api/aircraft`
 
-Without `KESTREL_FEED_KEY` the feed is open to anyone who can reach port 8000.
-Helicopters are only marked once the node runs a version that sends `category`.
+With neither `KESTREL_FEED_KEY` nor `KESTREL_API_KEY` set, the feed is open to anyone
+who can reach port 8000. Helicopter marking (`category`) and the age of each position
+(`seen_pos`) need nodes on current code: `sudo bash scripts/update.sh node`.
 
 ## How AGL is worked out
 

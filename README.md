@@ -141,7 +141,7 @@ Reference build for the current field node. Prices are rough street figures and 
 | GPS module | u-blox NEO-M9N (USB) | Geolocation + jamming/spoofing detection | $77 |
 | Active GPS antenna | SMA active patch/puck (external) | GPS reception — quality matters a lot (see note) | ~$30 |
 | SDR | RTL-SDR Blog V4 (HackRF for 2.4/5.8 GHz) | RF link detection, 433 / 915 MHz / 1.2 GHz | $40 (HackRF $300+) |
-| ADS-B receiver (optional) | Second RTL-SDR, e.g. Nooelec NESDR SMArt v5, + 1090 MHz antenna | Crewed-aircraft awareness ([docs/adsb.md](docs/adsb.md)) | ~$50 |
+| ADS-B receiver (optional) | Its own RTL-SDR, e.g. Nooelec NESDR SMArt v5, + 1090 MHz antenna | Crewed-aircraft awareness ([docs/adsb.md](docs/adsb.md)) | ~$50 |
 | Wi-Fi antennas | Dual-band 6 dBi N-male omni ×2 (e.g. MikroTik Groove spares) | External Wi-Fi | $0 on hand (~$26 new) |
 | Enclosure | Weatherproof outdoor hotspot kit (RAK/MNTD style) | IP-rated housing | $60 |
 | RF cabling & adapters | RG316 SMA/N pigtails, bulkhead panel mounts, SMA/RP-SMA adapter kit | Panel-mount RF interconnect | ~$42 |
@@ -221,6 +221,8 @@ make server-logs     # Follow live logs from the FastAPI container
 make server-status   # Show container status
 ```
 
+On a server set up by the deploy script, run these with `sudo`: only root can read `docker/.env`.
+
 The four containers that start together:
 
 | Container | Port | Description |
@@ -235,14 +237,17 @@ The four containers that start together:
 All `/api/*` endpoints and the WebSocket are protected by an optional API key. Authentication is **disabled by default** (safe for trusted LAN deployments). To enable it, set `KESTREL_API_KEY` in `kestrel-server/docker/.env` and restart the server:
 
 ```bash
-echo "KESTREL_API_KEY=$(openssl rand -hex 24)" >> kestrel-server/docker/.env
-make server-rebuild
+echo "KESTREL_API_KEY=$(openssl rand -hex 24)" | sudo tee -a kestrel-server/docker/.env >/dev/null
+sudo make server-rebuild
+sudo grep KESTREL_API_KEY kestrel-server/docker/.env    # shows the key to enter in the dashboard
 ```
 
 - **Dashboard:** asks for the key the first time it's opened in a browser and remembers it there. **System → Settings → Forget key in this browser** removes it. Don't put the key in the dashboard's build settings: anyone who can open the page can read the built files.
 - **Everything else:** send it as a header, `X-Api-Key: <key>`. `scripts/healthcheck.py` and `calibration/calibrate.py` take `--api-key`; both, and `scripts/update-doc-list.sh`, also read `KESTREL_API_KEY` from the environment.
 - **WebSocket (`/ws`):** send the same header, or `{"type": "auth", "key": "<key>"}` as the first message within 5 seconds. A refused connection closes with code 4401.
 - **Aircraft feed (`/api/aircraft`):** also accepts its own key, `KESTREL_FEED_KEY`, which opens nothing else ([docs/adsb.md](docs/adsb.md#feed-for-other-systems-kestrel-live)).
+
+With a key set, the API browser on port 8000 (`/docs`) is switched off.
 
 The key travels in plain HTTP, so from outside your LAN use Tailscale, WireGuard or an HTTPS proxy.
 
@@ -346,7 +351,7 @@ After pushing new code, update each machine from its own checkout.
 
 ```bash
 sudo bash scripts/update.sh server   # Pull latest, rebuild UI, rebuild + restart the API container
-# or: make update
+# or: make update (runs the same command)
 ```
 
 This runs a fast-forward `git pull`, rebuilds the dashboard (`kestrel-dashboard/dist`, which nginx serves live from a read-only volume, so no nginx restart is needed), then rebuilds and restarts the `kestrel-server` container. New database tables are created automatically on startup (`CREATE TABLE IF NOT EXISTS`), so there is no separate migration step. Add `--skip-ui` to leave the dashboard untouched, or `--no-pull` to rebuild the current checkout without fetching.
@@ -709,9 +714,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and workflow.
 | Suite | Covers | Tests |
 |---|---|---|
 | KESTREL-NODE | Remote ID parser + wire formats, GPS (UBX, survey-in, jamming, altitude), Wi-Fi NAN, Bluetooth HCI, SDR classifier + scanner, ADS-B, settings, MQTT fallback, radio health | 243 |
-| KESTREL Server | Alert engine, AGL, low-aircraft advisory, trilateration + threat scoring, RF pipeline, flights, registry, Remote ID identity, settings, node watchdog, radio status, notifier | 180 |
+| KESTREL Server | Alert engine, AGL, low-aircraft advisory, trilateration + threat scoring, RF pipeline, flights, registry, Remote ID identity, settings, node watchdog, radio status, notifier, aircraft feed, API key | 198 |
 | Calibration | Engine, collector, config writer | 31 |
-| **Total** | | **454** |
+| **Total** | | **472** |
 
 CI runs all three suites plus the dashboard build on every push.
 

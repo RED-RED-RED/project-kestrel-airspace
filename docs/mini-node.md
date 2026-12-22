@@ -96,9 +96,6 @@ GPS has a fix; indoors the BU-353S4 may need a window.
   then the dongle is `hci0`: set `hci_index: 0`.
 - **Power.** Random USB disconnects are almost always power. Use the 2.5 A supply,
   or a powered hub for a hungrier Wi-Fi adapter.
-- **KESTREL LIVE video wall.** The wall's Air traffic slide can read this node's
-  dump1090 directly, with no daily request limit: on the KESTREL LIVE server set
-  `ADSB_URL=http://<node IP>:8080/data/aircraft.json` in `/etc/suas/suas.env` and
-  restart `suas-app`. The wall server must be able to reach the node on port 8080.
-  One receiver's range depends on its antenna, so check the slide looks as busy as
-  it did on adsb.lol before relying on it.
+- **KESTREL LIVE video wall.** Nothing to set up on the node. Its aircraft go to the
+  KESTREL server, which gives the wall one feed for all nodes: see
+  [Feed for other systems](adsb.md#feed-for-other-systems-kestrel-live).

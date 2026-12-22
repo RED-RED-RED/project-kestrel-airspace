@@ -33,6 +33,7 @@ class Aircraft(BaseModel):
     vert_rate: Optional[float] = None      # ft/min
     on_ground: bool = False
     seen: Optional[float] = None           # s since last message
+    seen_pos: Optional[float] = None       # s since last position (older nodes don't send it)
     rssi: Optional[float] = None
     category: Optional[str] = None         # emitter category, e.g. A7 = helicopter
 

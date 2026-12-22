@@ -98,11 +98,15 @@ async def lifespan(app: FastAPI):
 # App
 # ------------------------------------------------------------------ #
 
+# The API browser (/docs) lists every endpoint, so it's only served without a key
+_docs = {"docs_url": None, "redoc_url": None, "openapi_url": None} if settings.api_key else {}
+
 app = FastAPI(
     title="KESTREL Platform",
     description="Multi-node Remote ID detection and aggregation API",
     version="1.0.0",
     lifespan=lifespan,
+    **_docs,
 )
 
 app.add_middleware(

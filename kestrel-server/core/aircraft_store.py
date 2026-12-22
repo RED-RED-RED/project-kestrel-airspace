@@ -13,6 +13,13 @@ Single asyncio event loop (MQTT ingest + API read on the same loop), so no lock.
 import time
 
 
+def _older(old: dict, new: dict, now: float) -> bool:
+    """True if `new` is older than the copy we hold. Goes by position age when
+    both nodes send it, otherwise by last message."""
+    k = "seen_pos" if old.get("seen_pos") is not None and new.get("seen_pos") is not None else "seen"
+    return (new.get(k) or 0) > (old.get(k) or 0) + now - old["updated"]
+
+
 class AircraftStore:
     def __init__(self, ttl_s: float = 60.0):
         self.ttl_s = ttl_s
@@ -27,8 +34,7 @@ class AircraftStore:
             if not icao:
                 continue
             old = self._ac.get(icao)
-            if old and old["node_id"] != node_id and \
-                    (old.get("seen") or 0) + now - old["updated"] < (ac.get("seen") or 0):
+            if old and old["node_id"] != node_id and _older(old, ac, now):
                 continue            # another node heard it more recently
             self._ac[icao] = {**ac, "node_id": node_id, "updated": now}
 

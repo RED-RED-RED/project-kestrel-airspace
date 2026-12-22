@@ -94,7 +94,7 @@ healthcheck:
 # ── Update ─────────────────────────────────────────────────────────────────
 
 update:          ## Update the server stack (pull, rebuild UI, rebuild API container)
-	bash scripts/update.sh server
+	sudo bash scripts/update.sh server
 
 update-node:     ## Update this KESTREL node (pull, update deps, restart service)
 	sudo bash scripts/update.sh node
@@ -155,7 +155,7 @@ help:
 	@echo "  Operations"
 	@echo "    make healthcheck    Verify full deployment"
 	@echo "    make calibrate      Print calibration usage"
-	@echo "    make update         Pull + test + rebuild + restart"
+	@echo "    make update         Pull + rebuild dashboard and API + restart"
 	@echo "    make lint           Syntax check Python + shell"
 	@echo "    make clean          Remove build artefacts"
 	@echo ""

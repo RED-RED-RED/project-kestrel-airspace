@@ -77,3 +77,20 @@ def test_older_copy_from_another_node_does_not_win():
     s._ac["x"]["updated"] -= 30                                                # KN-01 loses it
     s.update("KN-02", [{"icao": "x", "lat": 1.1, "lon": 2.1, "seen": 2.0}])
     assert s.current()[0]["node_id"] == "KN-02"
+
+
+def test_position_age_is_passed_on(feed):
+    """A plane can be heard now with a position that is much older."""
+    client, store, _ = feed
+    store.update("KN-02", [{**AC, "seen_pos": 25.0}, {**AC, "icao": "0ld0de"}])
+    store._ac["a1b2c3"]["updated"] -= 10
+    new, old_node = client.get("/api/aircraft").json()["aircraft"]
+    assert new["seen_pos"] == pytest.approx(35, abs=0.5)
+    assert "seen_pos" not in old_node       # node not updated yet: readers fall back to "seen"
+
+
+def test_fresher_position_wins_over_fresher_message():
+    s = AircraftStore()
+    s.update("KN-01", [{"icao": "x", "lat": 1.0, "lon": 2.0, "seen": 1.0, "seen_pos": 1.5}])
+    s.update("KN-02", [{"icao": "x", "lat": 9.0, "lon": 9.0, "seen": 0.1, "seen_pos": 40.0}])
+    assert s.current()[0]["node_id"] == "KN-01"

@@ -45,7 +45,8 @@ nrfutil install nrf5sdk-tools
    hash differs, Git or an editor changed the line endings. The hex still flashes,
    but re-checkout it to be sure: `git checkout -- kestrel-hci-usb-ext.hex`.
 
-2. Package the hex for the dongle's bootloader (once; reuse the zip for every dongle):
+2. The DFU package `kestrel-hci-usb-ext.zip` is already in this folder. Only if you
+   rebuilt the hex, make it again:
 
    ```
    nrfutil nrf5sdk-tools pkg generate --hw-version 52 --sd-req=0x00 --application kestrel-hci-usb-ext.hex --application-version 1 kestrel-hci-usb-ext.zip
