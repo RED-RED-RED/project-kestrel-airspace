@@ -44,6 +44,7 @@ sudo bash deploy-kestrel-node.sh --unattended \
 | `--wifi-iface` / `--wifi-iface-5g` | `wlan1` / none | Monitor-mode adapters for 2.4 and 5 GHz |
 | `--enable-sdr` | off | RTL-SDR band scan (433 / 915 MHz / 1.2 GHz) |
 | `--enable-hackrf` | off | HackRF for 2.4 / 5.8 GHz (installs libhackrf + SoapySDR) |
+| `--enable-c5` | off | ESP32-C5 for 2.4 / 5.8 GHz, flashed first ([docs/esp32-c5.md](../docs/esp32-c5.md)) |
 | `--enable-adsb` | off | dump1090-fa on a second RTL-SDR ([docs/adsb.md](../docs/adsb.md)) |
 | `--sdr-serial` / `--adsb-serial` | none | Which RTL-SDR does what, when there are two |
 | `--gps-mode` | `usb` | `uart` only for a legacy NEO-M8N on the Pi's UART (needs a reboot) |
@@ -97,6 +98,8 @@ kestrel-node/
 │   ├── sdr.py               RF band sweep + link detection
 │   ├── sdr_source.py        RTL-SDR / HackRF (SoapySDR) backends
 │   ├── sdr_classify.py      Classifies captures (OcuSync, ELRS, FPV video, ...)
+│   ├── c5.py                ESP32-C5 wideband signal detection (2.4 / 5.8 GHz)
+│   ├── c5_radio.py          ESP32-C5 serial client and measurements
 │   ├── adsb.py              Reads dump1090-fa's aircraft.json
 │   └── health.py            Per-radio live status for the heartbeat
 ├── publisher/

@@ -131,9 +131,19 @@ class TestRFScoring:
         })
         assert t.level in ("medium", "high")
 
+    def test_lone_wideband_rf_stays_low(self):
+        """An ESP32-C5 can't tell drone video from busy Wi-Fi, so even a strong,
+        sustained contact from one node must not read as a threat."""
+        for band in ("2g4", "5g8"):
+            t = score_rf_contact({
+                "signal_type": "wideband_rf", "band": band, "correlated": False,
+                "best_rssi": -40, "detecting_nodes": ["A"], "detection_count": 50,
+            })
+            assert t.level == "low"
+
     def test_every_signal_type_has_severity(self):
         for name in ("dji_ocusync", "elrs_2g", "elrs_900", "crossfire_900",
-                     "fpv_video_5g", "fpv_video_analog", "lora_900", "unknown"):
+                     "fpv_video_5g", "fpv_video_analog", "lora_900", "wideband_rf", "unknown"):
             assert name in SIGNAL_SEVERITY
 
     def test_score_is_bounded(self):

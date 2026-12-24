@@ -141,6 +141,7 @@ Reference build for the current field node. Prices are rough street figures and 
 | GPS module | u-blox NEO-M9N (USB) | Geolocation + jamming/spoofing detection | $77 |
 | Active GPS antenna | SMA active patch/puck (external) | GPS reception — quality matters a lot (see note) | ~$30 |
 | SDR | RTL-SDR Blog V4 (HackRF for 2.4/5.8 GHz) | RF link detection, 433 / 915 MHz / 1.2 GHz | $40 (HackRF $300+) |
+| ESP32-C5 (optional) | Any ESP32-C5 board with native USB, flashed with esp-sdr | Wideband signals on 2.4 / 5.8 GHz ([docs/esp32-c5.md](docs/esp32-c5.md)) | ~$15 |
 | ADS-B receiver (optional) | Its own RTL-SDR, e.g. Nooelec NESDR SMArt v5, + 1090 MHz antenna | Crewed-aircraft awareness ([docs/adsb.md](docs/adsb.md)) | ~$50 |
 | Wi-Fi antennas | Dual-band 6 dBi N-male omni ×2 (e.g. MikroTik Groove spares) | External Wi-Fi | $0 on hand (~$26 new) |
 | Enclosure | Weatherproof outdoor hotspot kit (RAK/MNTD style) | IP-rated housing | $60 |
@@ -683,7 +684,7 @@ sudo systemctl restart kestrel-node
 
 ### RTL-SDR can't reach 2.4 / 5.8 GHz
 
-The RTL-SDR's tuner stops around 1.766 GHz, so bands `2g4` and `5g8` in an `rtlsdr` entry are skipped. Those bands need a HackRF (`--enable-hackrf`).
+The RTL-SDR's tuner stops around 1.766 GHz, so bands `2g4` and `5g8` in an `rtlsdr` entry are skipped. Those bands need a HackRF (`--enable-hackrf`), or an ESP32-C5 for basic detection without classification ([docs/esp32-c5.md](docs/esp32-c5.md)).
 
 ---
 

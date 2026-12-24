@@ -19,6 +19,7 @@
 # Optional radios (also offered as prompts in interactive mode):
 #   --enable-sdr      RTL-SDR sub-GHz band scan
 #   --enable-hackrf   HackRF One for 2.4 / 5.8 GHz (libhackrf + SoapySDR)
+#   --enable-c5       ESP32-C5 for 2.4 / 5.8 GHz (flash it first, docs/esp32-c5.md)
 #   --enable-adsb     dump1090-fa on a dedicated 1090 MHz RTL-SDR
 #
 # Two RTL-SDRs (band scan + ADS-B) are told apart by serial number. Give each
@@ -48,7 +49,7 @@ LOG_DIR="/var/log/kestrel-node"
 # ── Argument parsing ─────────────────────────────────────────────────────
 UNATTENDED=false
 OPT_NODE_ID=""; OPT_SERVER_IP=""; OPT_MQTT_PASS=""
-OPT_WIFI_IFACE="wlan1"; OPT_WIFI_IFACE_5G=""; OPT_SDR=false; OPT_ADSB=false; OPT_HACKRF=false
+OPT_WIFI_IFACE="wlan1"; OPT_WIFI_IFACE_5G=""; OPT_SDR=false; OPT_ADSB=false; OPT_HACKRF=false; OPT_C5=false
 OPT_REPO=""; OPT_GPS_MODE="usb"; OPT_MQTT_FALLBACK=""
 OPT_SDR_SERIAL=""; OPT_ADSB_SERIAL=""
 
@@ -64,6 +65,7 @@ while [[ $# -gt 0 ]]; do
     --enable-sdr)      OPT_SDR=true;;
     --enable-adsb)     OPT_ADSB=true;;
     --enable-hackrf)   OPT_HACKRF=true;;
+    --enable-c5)       OPT_C5=true;;
     --sdr-serial)      OPT_SDR_SERIAL="$2";    shift;;
     --adsb-serial)     OPT_ADSB_SERIAL="$2";   shift;;
     --repo)            OPT_REPO="$2";          shift;;
@@ -139,6 +141,9 @@ if [[ "$UNATTENDED" == false ]]; then
   read -rp "  HackRF fitted (2.4 / 5.8 GHz)? [y/N]: " HACKRF_RESP
   [[ "${HACKRF_RESP,,}" == "y" ]] && ENABLE_HACKRF=true || ENABLE_HACKRF=false
 
+  read -rp "  ESP32-C5 fitted (2.4 / 5.8 GHz, flashed with esp-sdr)? [y/N]: " C5_RESP
+  [[ "${C5_RESP,,}" == "y" ]] && OPT_C5=true
+
   read -rp "  ADS-B (second RTL-SDR on 1090 MHz, dump1090-fa)? [y/N]: " ADSB_RESP
   [[ "${ADSB_RESP,,}" == "y" ]] && ENABLE_ADSB=true || ENABLE_ADSB=false
 
@@ -192,6 +197,7 @@ info "Wi-Fi 2.4G : ${WIFI_IFACE}"
 info "Wi-Fi 5G   : ${WIFI_IFACE_5G:-(not fitted)}"
 info "SDR        : ${SDR_STR}${SDR_SERIAL:+ (serial ${SDR_SERIAL})}"
 info "HackRF     : ${HACKRF_STR}"
+info "ESP32-C5   : ${OPT_C5}"
 info "ADS-B      : ${ADSB_STR}${ADSB_SERIAL:+ (serial ${ADSB_SERIAL})}"
 info "GPS mode   : ${GPS_MODE}"
 echo ""
@@ -449,6 +455,9 @@ sdrs:
   - enabled: ${HACKRF_STR}
     backend: hackrf
     device_index: 0
+    bands: ["2g4", "5g8"]
+  - enabled: ${OPT_C5}
+    backend: esp32c5         # docs/esp32-c5.md
     bands: ["2g4", "5g8"]
 
 # ADS-B — crewed aircraft via dump1090-fa on a dedicated 1090 MHz RTL-SDR.

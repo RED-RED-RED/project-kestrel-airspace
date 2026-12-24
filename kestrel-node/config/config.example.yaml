@@ -55,7 +55,7 @@ bt:
 # ---- RTL-SDR (optional) ----
 # ---- SDR radios ----
 # One entry per physical SDR, each with its own sweep. Band codes:
-# 433, 900, 1g2 (RTL-SDR reaches these), 2g4, 5g8 (HackRF).
+# 433, 900, 1g2 (RTL-SDR reaches these), 2g4, 5g8 (HackRF or ESP32-C5).
 # With two RTL-SDRs, select by serial (set once with rtl_eeprom, see
 # docs/adsb.md): index order isn't stable across reboots.
 sdrs:
@@ -67,6 +67,10 @@ sdrs:
   - enabled: false          # HackRF One (deploy with --enable-hackrf)
     backend: hackrf
     device_index: 0
+    bands: ["2g4", "5g8"]
+  - enabled: false          # ESP32-C5 with esp-sdr firmware, see docs/esp32-c5.md
+    backend: esp32c5
+    # port: /dev/ttyACM1    # only needed with several ESP32s attached (or use serial)
     bands: ["2g4", "5g8"]
 
 # ---- ADS-B (crewed aircraft) ----

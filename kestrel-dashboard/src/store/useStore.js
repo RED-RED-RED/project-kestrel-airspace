@@ -432,6 +432,7 @@ export const RF_SIGNAL_LABELS = {
   fpv_video_analog: 'FPV Analog',
   video_1g2:        'Video 1.2',
   lora_900:         'LoRa 900',
+  wideband_rf:      'Wideband RF',
   unknown:          'Unknown RF',
 }
 

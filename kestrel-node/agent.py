@@ -10,6 +10,7 @@ Hardware expected:
   - nRF52840 USB     (Bluetooth 4/5 LR)      → hci1 (taken from BlueZ while running)
   - u-blox NEO-M9N   (GPS, USB)              → /dev/ttyGPS
   - RTL-SDR Blog V4  (optional SDR)          → device 0
+  - ESP32-C5         (optional, 2.4/5.8 GHz) → USB serial, esp-sdr firmware
 
 Author: KESTREL project
 """
@@ -26,6 +27,7 @@ from banner import banner
 from scanner.wifi_nan import WiFiNANScanner
 from scanner.bluetooth import BluetoothScanner
 from scanner.sdr import SDRScanner
+from scanner.c5 import C5Scanner
 from scanner.adsb import ADSBScanner
 from publisher.mqtt_client import MQTTPublisher
 from publisher.gps import GPSDaemon
@@ -160,6 +162,15 @@ def main():
     # 2.4/5.8 GHz, each running its own parallel sweep.
     sdr_radios = resolve_sdrs(cfg)
     for i, radio in enumerate(sdr_radios):
+        if radio["backend"] == "esp32c5":     # its own detector: short snapshots, no classifier
+            c5 = C5Scanner(publisher=publisher, gps=gps, node_id=cfg.node_id,
+                           stop_event=_stop_event, port=radio.get("port"),
+                           serial=radio.get("serial"), bands=radio["bands"])
+            t = threading.Thread(target=c5.run, name=f"sdr-esp32c5-{i}", daemon=True)
+            threads.append(t)
+            health_sources.append((c5.status, t))
+            log.info(f"ESP32-C5 scanner → {radio.get('port') or radio.get('serial') or 'auto-detect'}")
+            continue
         sdr = SDRScanner(
             device_index=radio["device_index"],
             publisher=publisher,

@@ -47,6 +47,7 @@ SIGNAL_SEVERITY = {
     "crossfire_900":     0.9,
     "elrs_900":          0.9,
     "lora_900":          0.4,   # could be metering/telemetry sensors, not just drones
+    "wideband_rf":       0.3,   # ESP32-C5: drone video or busy Wi-Fi, can't tell which
     "unknown":           0.3,
 }
 

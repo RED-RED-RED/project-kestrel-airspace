@@ -24,6 +24,7 @@ function chipLabel(r, sdrCount) {
     case 'gps':     return 'GPS'
   }
   if (r.kind === 'sdr') {
+    if (r.detail?.backend === 'esp32c5') return 'C5'
     if (sdrCount <= 1) return 'SDR'
     return r.detail?.serial || r.detail?.backend || 'SDR'
   }

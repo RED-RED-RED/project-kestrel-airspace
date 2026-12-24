@@ -192,7 +192,7 @@ class RFSignal(BaseModel):
     """One classified RF emission from the SDR scanner."""
     signal_type: str                        # elrs_2g | elrs_900 | crossfire_900 |
                                             # dji_ocusync | fpv_video_analog | fpv_video_5g |
-                                            # lora_900 | video_1g2 | unknown
+                                            # lora_900 | video_1g2 | wideband_rf | unknown
     band: str                               # 2g4 | 5g8 | 900 | 1g2 | 433
     center_freq_hz: int
     bandwidth_hz: Optional[int] = None
