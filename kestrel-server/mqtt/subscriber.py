@@ -198,6 +198,14 @@ class MQTTSubscriber:
                     event.drone.agl_m, event.drone.agl_src, event.drone.height_type,
                 )
 
+                # When it was last seen before this detection, for the
+                # returning-drone alert (the upsert overwrites it).
+                prev_seen = await conn.fetchval(
+                    "SELECT EXTRACT(EPOCH FROM last_seen)::float8 "
+                    "FROM drone_tracks WHERE drone_id = $1",
+                    event.drone.id,
+                )
+
                 # 2. Upsert drone_tracks (live state — one row per drone)
                 has_valid_rid = bool(
                     event.drone.operator_id
@@ -280,7 +288,7 @@ class MQTTSubscriber:
                 )
 
         # 3. Run alert engine (outside transaction — non-critical)
-        await self.alert_engine.evaluate(event)
+        await self.alert_engine.evaluate(event, prev_seen=prev_seen)
 
         # 3b. Run analysis pipeline (trilateration + threat scoring)
         async with pool.acquire() as _ac:

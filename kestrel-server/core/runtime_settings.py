@@ -39,6 +39,10 @@ EDITABLE: dict[str, dict] = {
     "pushover_health_enabled": {"type": "bool",  "group": "Notifications", "label": "Critical health pushes"},
     "pushover_temp_crit_c":    {"type": "float", "group": "Notifications", "label": "Temp critical (°C)"},
     "pushover_disk_crit_pct":  {"type": "float", "group": "Notifications", "label": "Disk critical (%)"},
+    # Drone alerts — live-editable
+    "alert_returning_drone_enabled": {"type": "bool", "group": "Drones", "label": "Alert when a known drone returns"},
+    "alert_returning_drone_after_s": {"type": "int",  "group": "Drones", "label": "Returning after no detection for (s, min 60)",
+                                      "min": 60, "max": 604800},
     # Live map freshness — live-editable
     "live_active_s":           {"type": "int",   "group": "Live map", "label": "Solid window (s)"},
     "live_window_s":           {"type": "int",   "group": "Live map", "label": "Remove after (s)"},

@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     alert_speed_threshold_ms: float = 30.0     # Flag suspiciously fast drones
     alert_operator_max_km: float = 5.0         # Flag operator position farther than this from the drone (possible spoof)
     alert_dedup_window_s: int = 60             # Don't re-alert for same drone within window
+    alert_returning_drone_enabled: bool = True # Alert (and push) when a known drone comes back
+    alert_returning_drone_after_s: int = 900   # ...after going undetected for this long (min 60)
     alert_low_aircraft_agl_ft: float = 400.0   # Crewed aircraft below this AGL near a node -> deconfliction advisory
     alert_low_aircraft_radius_km: float = 8.0  # Only alert on aircraft within this range of a node
     alert_low_aircraft_cooldown_s: float = 120.0  # Re-alert interval for a loitering low aircraft

@@ -409,9 +409,9 @@ Categories are a fixed ladder, and the category drives alert behavior:
 |---|---|
 | Authorized | suppress routine pushes (your own / approved drones — cuts noise) |
 | Unknown (default), Known-benign, Nuisance, Prior incident | normal |
-| Watchlist, Hostile | escalate — a loud emergency push on any alert, overriding the level gate and cooldown |
+| Watchlist, Hostile | escalate — a loud emergency push on any alert, overriding the level gate. The per-drone push cooldown still applies |
 
-So you can silence your own fleet and make a flagged airframe buzz every time it shows up. The category labels are display strings over stable keys, so renaming one (e.g. "Hostile") is a one-line change with no migration.
+Categories only change pushes; they never create or hide a dashboard alert. So you can silence your own fleet, and a flagged airframe buzzes when it returns after a gap (the `returning_drone` alert) or breaks a rule. The category labels are display strings over stable keys, so renaming one (e.g. "Hostile") is a one-line change with no migration.
 
 ---
 
@@ -453,7 +453,7 @@ KESTREL connects to the KESTREL Server via WebSocket (`/ws`) and receives a full
 | **Threats** | Full-width panel with animated 0–100 score gauges, 8-factor breakdown bars, MLAT position detail, spoof confidence meter, and an "RF / No RID" strip. Live drones show solid; stale ones (>2 min) are dimmed. |
 | **Packet Feed** | Detection stream pre-seeded with the last 150 detections on load, then live via WebSocket. Includes SDR-classified RF links with RID / no-RID tags. |
 | **Flights** | Historical sorties — detections grouped into flights (new flight after a >5 min gap). Filterable flight list; the selected flight shows its path, operator location, detecting nodes, altitude/speed profile, a time-scrub replay, and GPX/KML/CSV export. No-RID / RF-only contacts are listed separately. |
-| **System** | Live status cards for every node and the server (CPU/mem/disk, temp, uptime, GPS sats, DB/MQTT), each node with its **Radios** table: every radio's state, live rates and the reason if something's wrong. Historical charts (1h–7d range, ~7-day retention) with warning bands. The **Settings** tab holds the live-editable alert thresholds, including node offline / radio down timing and the low-aircraft advisory. |
+| **System** | Live status cards for every node and the server (CPU/mem/disk, temp, uptime, GPS sats, DB/MQTT), each node with its **Radios** table: every radio's state, live rates and the reason if something's wrong. Historical charts (1h–7d range, ~7-day retention) with warning bands. The **Settings** tab holds the live-editable alert thresholds, including returning drones, node offline / radio down timing and the low-aircraft advisory. |
 
 ![Threats view: score gauges, factor breakdown and MLAT detail](docs/screenshot-threats.png)
 
@@ -582,8 +582,9 @@ GET  /api/flights/rf-contacts           No-RID / RF-only contacts over a range
 | `spoofed_position` | HIGH | Drone reporting position at (0, 0) while airborne |
 | `operator_spoof` | MEDIUM | Broadcast operator position is farther than `alert_operator_max_km` (default 5 km) from the drone, or null (0, 0) — a tampered/spoofed operator field. The map draws the pilot tether in red. |
 | `new_drone` | LOW | First detection of a drone ID in the database |
+| `returning_drone` | MEDIUM | Known drone detected again after `alert_returning_drone_after_s` without a detection (default 15 min). Can be switched off in Settings |
 | `threat_score` | HIGH | Threat score crosses into ≥ 70 band |
-| `position_mismatch` | HIGH | MLAT estimate diverges > 250m from broadcast with spoof confidence > 60% |
+| `position_mismatch` | HIGH | MLAT estimate diverges > 250m from broadcast with spoof confidence > 60%. At most one per drone per minute |
 | `gps_jamming` | MEDIUM | KESTREL node reports GPS jamming (`warning` or `critical`) from UBX-NAV-STATUS |
 | `low_aircraft` | MEDIUM | Crewed aircraft below the configured AGL (default 400 ft) within range of a node (ADS-B; thresholds in Settings) |
 | `node_offline` | MEDIUM | Node disconnected from the broker, or no heartbeat for `node_offline_after_s` (default 5 min). Can be switched off in Settings |

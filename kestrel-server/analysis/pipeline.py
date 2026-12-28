@@ -22,6 +22,7 @@ is already safely stored. Errors are logged but don't bubble up.
 
 import json
 import logging
+import time
 from typing import Optional
 
 from analysis.trilateration import TrilaterationEngine, NodeObservation, TrilaterationResult
@@ -43,6 +44,7 @@ class AnalysisPipeline:
         self._trilat      = TrilaterationEngine()
         self._scorer      = ThreatScorer()
         self._last_scores: dict[str, float] = {}   # drone_id → last_score (for change detection)
+        self._last_mismatch_alert: dict[str, float] = {}   # drone_id → time of last position_mismatch alert
 
     async def process(self, event: DetectionEvent, conn) -> None:
         """
@@ -189,7 +191,9 @@ class AnalysisPipeline:
             })
 
         # Alert: position mismatch detected via MLAT
-        if mlat and mlat.mismatch_m > 250 and mlat.spoof_confidence > 0.6:
+        # (at most one per drone per alert_dedup_window_s, like the alert engine)
+        if (mlat and mlat.mismatch_m > 250 and mlat.spoof_confidence > 0.6
+                and self._mismatch_alert_due(drone_id)):
             await _insert_alert(conn, broadcaster, {
                 "level":    "high",
                 "category": "position_mismatch",
@@ -204,6 +208,17 @@ class AnalysisPipeline:
                     f"vs. estimated {mlat.est_lat:.4f},{mlat.est_lon:.4f}"
                 ),
             })
+
+    def _mismatch_alert_due(self, drone_id: str) -> bool:
+        now = time.time()
+        window = self.settings.alert_dedup_window_s
+        if now - self._last_mismatch_alert.get(drone_id, 0.0) < window:
+            return False
+        self._last_mismatch_alert = {
+            k: t for k, t in self._last_mismatch_alert.items() if now - t < window
+        }
+        self._last_mismatch_alert[drone_id] = now
+        return True
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -221,7 +236,8 @@ def _top_factors(threat: ThreatFactors, n: int = 3) -> str:
 
 
 async def _insert_alert(conn, broadcaster, alert: dict) -> None:
-    """Insert alert into DB and broadcast to WS clients."""
+    """Insert alert into DB, broadcast to WS clients and hand to the notifier."""
+    from mqtt.notifier import notifier
     try:
         row = await conn.fetchrow("""
             INSERT INTO alerts (level, category, drone_id, node_id, title, description, lat, lon)
@@ -240,6 +256,8 @@ async def _insert_alert(conn, broadcaster, alert: dict) -> None:
         )
         if row:
             await broadcaster.broadcast_alert(dict(row))
+            # Fire-and-forget push; the notifier applies tags, level and cooldown.
+            notifier.fire(notifier.notify_alert(dict(row)))
     except Exception as e:
         log.warning(f"Alert insert failed: {e}")
 
