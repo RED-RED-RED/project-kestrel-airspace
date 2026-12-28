@@ -170,6 +170,16 @@ class TestScannerLoop:
                 if c.args[0]["signal_type"] == "fpv_video_5g"]
         assert len(vids) == 1
 
+    def test_failed_publish_does_not_mute_the_signal(self):
+        s, pub, stop, src = make_scanner(scene_generator, bands=["5g8"],
+                                         publish_interval_s=999.0)
+        pub.publish_rf_detection.side_effect = [RuntimeError("no"), None]
+        center, n = BAND_PLAN["5g8"][0], 60000
+        for _ in range(3):
+            s._scan_step(src, "5g8", center, n)
+        # failed, then sent, then rate-limited
+        assert pub.publish_rf_detection.call_count == 2
+
     def test_min_confidence_gate(self):
         # An impossibly high confidence gate blocks everything.
         s, pub, stop, src = make_scanner(scene_generator, bands=["5g8"],

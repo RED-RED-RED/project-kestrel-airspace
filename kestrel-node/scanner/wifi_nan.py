@@ -259,7 +259,6 @@ class WiFiNANScanner:
             last = self._seen.get(frame.drone_id, 0)
             if now - last < self._dedup_window:
                 continue
-            self._seen[frame.drone_id] = now
 
             log.info(
                 f"[{self._label}] RID id={frame.drone_id}  "
@@ -278,6 +277,7 @@ class WiFiNANScanner:
                 node_alt=self.gps.alt,
                 band=self.band,
             )
+            self._seen[frame.drone_id] = now
 
     @staticmethod
     def extract_nan_rid_payload(pkt) -> Optional[bytes]:
@@ -340,7 +340,6 @@ class WiFiNANScanner:
             last = self._seen.get(frame.drone_id, 0)
             if now - last < self._dedup_window:
                 continue
-            self._seen[frame.drone_id] = now
 
             log.info(
                 f"[{self._label}] RID(beacon) id={frame.drone_id}  "
@@ -359,6 +358,7 @@ class WiFiNANScanner:
                 node_alt=self.gps.alt,
                 band=self.band,
             )
+            self._seen[frame.drone_id] = now
 
     def _extract_beacon_rid_payload(self, pkt) -> Optional[bytes]:
         """

@@ -166,7 +166,9 @@ class TrilaterationEngine:
 
         if drone_id not in self._obs:
             self._obs[drone_id] = {}
-        self._obs[drone_id][observation.node_id] = observation
+        held = self._obs[drone_id].get(observation.node_id)
+        if held is None or observation.ts >= held.ts:
+            self._obs[drone_id][observation.node_id] = observation
 
         # Expire stale observations for this drone
         now = time.time()

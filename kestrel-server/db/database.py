@@ -175,8 +175,10 @@ async def _create_schema(pool: Pool):
             CREATE INDEX IF NOT EXISTS idx_detections_node_id_time
             ON detections (node_id, detected_at DESC);
         """)
-        # Resolved height above ground (analysis/agl.py), added post-launch
-        for col, dtype in [("agl_m", "REAL"), ("agl_src", "TEXT"), ("height_type", "TEXT")]:
+        # Added post-launch: resolved height above ground (analysis/agl.py) and
+        # the Wi-Fi band ("2.4" | "5")
+        for col, dtype in [("agl_m", "REAL"), ("agl_src", "TEXT"), ("height_type", "TEXT"),
+                           ("band", "TEXT")]:
             try:
                 await conn.execute(
                     f"ALTER TABLE detections ADD COLUMN IF NOT EXISTS {col} {dtype};"

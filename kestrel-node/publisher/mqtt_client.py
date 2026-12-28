@@ -14,9 +14,10 @@ to TimescaleDB + WebSocket clients.
 
 import json
 import logging
-import queue
 import threading
 import time
+from collections import deque
+from dataclasses import dataclass
 from typing import Optional
 
 import paho.mqtt.client as mqtt
@@ -26,12 +27,29 @@ from parser.opendroneid import RIDFrame
 
 log = logging.getLogger("mqtt")
 
+# Heartbeats and aircraft lists describe "right now". One that waited longer
+# than this (broker outage) is dropped instead of being replayed as current.
+SNAPSHOT_MAX_AGE_S = 60.0
+
+
+@dataclass
+class _Message:
+    topic: str
+    payload: dict
+    qos: int
+    snapshot: bool       # heartbeat / aircraft list: only useful while fresh
+    queued_at: float     # monotonic
+
 
 class MQTTPublisher:
     """
     Thread-safe MQTT publisher with:
       - Automatic reconnect with exponential backoff
-      - Internal queue so scanners never block on network I/O
+      - Internal queue so scanners never block on network I/O. When it is full
+        the oldest heartbeat or aircraft list goes first, then the oldest
+        detection; adding a message never blocks and never raises
+      - Every message carries `queued_s`, how long it waited here, so the server
+        can tell when it was observed without trusting this node's clock
       - Last Will Testament for offline detection on the KESTREL platform
     """
 
@@ -40,7 +58,10 @@ class MQTTPublisher:
         self.node_id = cfg.node_id
         # Topic prefix from config (mqtt.topic_prefix); must match the server's
         self._prefix = (getattr(cfg, "mqtt_topic_prefix", None) or "kestrel").strip("/")
-        self._q: queue.Queue = queue.Queue(maxsize=cfg.max_queue_size)
+        self._q: deque[_Message] = deque()
+        self._q_max = max(int(cfg.max_queue_size), 1)
+        self._q_ready = threading.Condition()   # guards _q and _dropped
+        self._dropped = 0                       # messages lost since startup
         self._connected = threading.Event()
         self._stop = threading.Event()
 
@@ -211,13 +232,14 @@ class MQTTPublisher:
                 "uptime_s": int(time.time() - psutil.boot_time()),
             },
             "radios": radios or [],
+            "mqtt": {"queued": len(self._q), "dropped": self._dropped},
         }
         if radio_status is not None:
             # Live per-radio health (scanner/health.py). `radios` stays for
             # servers that predate this field.
             payload["radio_status"] = radio_status
         topic = f"{self._prefix}/{self.node_id}/heartbeat"
-        self._enqueue(topic, payload, qos=0)
+        self._enqueue(topic, payload, qos=0, snapshot=True)
 
     def publish_rf_detection(self, signal: dict, gps, contact_key=None):
         """
@@ -253,47 +275,80 @@ class MQTTPublisher:
             "ts": time.time(),
         }
         topic = f"{self._prefix}/{self.node_id}/aircraft"
-        self._enqueue(topic, payload, qos=0)
+        self._enqueue(topic, payload, qos=0, snapshot=True)
 
     # ------------------------------------------------------------------ #
     # Internals
     # ------------------------------------------------------------------ #
 
-    def _enqueue(self, topic: str, payload: dict, qos: int = 1):
-        msg = (topic, json.dumps(payload, separators=(",", ":")), qos)   # compact: no spaces
-        try:
-            self._q.put_nowait(msg)
-        except queue.Full:
-            log.warning("MQTT queue full — dropping oldest message")
-            try:
-                self._q.get_nowait()
-            except queue.Empty:
-                pass
-            self._q.put_nowait(msg)
+    def _enqueue(self, topic: str, payload: dict, qos: int = 1, snapshot: bool = False):
+        """Queue a message, making room if needed. Never blocks or raises Full."""
+        msg = _Message(topic, payload, qos, snapshot, time.monotonic())
+        with self._q_ready:
+            full = len(self._q) >= self._q_max
+            if full:
+                self._drop_one()
+                self._dropped += 1
+                dropped = self._dropped
+            self._q.append(msg)
+            self._q_ready.notify()
+        if full and (dropped == 1 or dropped % 100 == 0):
+            log.warning(f"MQTT queue full: {dropped} message(s) dropped since startup")
+
+    def _drop_one(self):
+        """Remove the oldest snapshot, or the oldest message if there is none."""
+        for i, msg in enumerate(self._q):
+            if msg.snapshot:
+                del self._q[i]
+                return
+        self._q.popleft()
+
+    def _next_message(self, timeout: float) -> Optional[_Message]:
+        with self._q_ready:
+            if not self._q:
+                self._q_ready.wait(timeout)
+            return self._q.popleft() if self._q else None
 
     def _drain_queue(self):
-        """Worker thread: pull from queue and send to broker."""
-        backoff = 1
+        """
+        Worker thread: send queued messages in order.
+
+        While the broker is unreachable the worker keeps the message it already
+        took. Putting it back could block on a full queue, and this thread is
+        the only one that empties it.
+        """
+        pending: Optional[_Message] = None
         while not self._stop.is_set():
-            try:
-                topic, payload, qos = self._q.get(timeout=1)
-            except queue.Empty:
+            if pending is None:
+                pending = self._next_message(timeout=1)
+                if pending is None:
+                    continue
+            if not self._connected.wait(timeout=1):
                 continue
+            if self._send(pending):
+                pending = None
+            else:
+                self._stop.wait(0.5)
 
-            if not self._connected.wait(timeout=10):
-                log.warning("MQTT not connected — requeueing message")
-                self._q.put((topic, payload, qos))
-                time.sleep(backoff)
-                backoff = min(backoff * 2, 30)
-                continue
-
-            backoff = 1
-            try:
-                result = self._client.publish(topic, payload, qos=qos)
-                if result.rc != mqtt.MQTT_ERR_SUCCESS:
-                    log.error(f"Publish failed rc={result.rc} topic={topic}")
-            except Exception as e:
-                log.error(f"Publish exception: {e}")
+    def _send(self, msg: _Message) -> bool:
+        """Publish one message. False means the link is down: keep it and retry."""
+        waited = time.monotonic() - msg.queued_at
+        if msg.snapshot and waited > SNAPSHOT_MAX_AGE_S:
+            return True
+        try:
+            body = json.dumps({**msg.payload, "queued_s": round(waited, 3)},
+                              separators=(",", ":"))   # compact: no spaces
+            rc = self._client.publish(msg.topic, body, qos=msg.qos).rc
+        except Exception as e:
+            log.error(f"Publish exception: {e}")
+            return True
+        if rc == mqtt.MQTT_ERR_NO_CONN:
+            # Dropped between the check and the send. paho keeps qos 1 messages
+            # and resends them itself, so only retry the ones it discards.
+            return msg.qos > 0
+        if rc != mqtt.MQTT_ERR_SUCCESS:
+            log.error(f"Publish failed rc={rc} topic={msg.topic}")
+        return True
 
     def _publish_status(self, status: str):
         topic = f"{self._prefix}/{self.node_id}/status"

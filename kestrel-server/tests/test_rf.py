@@ -47,6 +47,7 @@ def mock_pool(tracks=None, insert_row=None):
         "detecting_nodes": ["KN-01"], "detection_count": 1, "correlated": False,
     })
     conn.execute = AsyncMock(return_value=None)
+    conn.fetchval = AsyncMock(return_value=None)     # contact not seen before
 
     @asynccontextmanager
     async def acquire():

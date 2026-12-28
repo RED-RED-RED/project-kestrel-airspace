@@ -211,7 +211,6 @@ class SDRScanner:
         # (e.g. on a freshly booted node).
         if last is not None and now - last < self.publish_interval_s:
             return
-        self._last_pub[key] = now
 
         f = c.features
         bandwidth = int(max(c.burst_bw_hz, c.occupied_bw_hz))
@@ -228,6 +227,7 @@ class SDRScanner:
         }
         try:
             self.publisher.publish_rf_detection(signal, self.gps)
+            self._last_pub[key] = now       # only once accepted, or a failure would mute it
             self._stats["published"] += 1
             self.health.count("links")
             log.info(f"RF link: {c.signal_type} @ {band} "

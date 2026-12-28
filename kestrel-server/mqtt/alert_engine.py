@@ -112,10 +112,15 @@ class AlertEngine:
             return override
         return getattr(self.settings, key, default)
 
-    async def evaluate(self, event: DetectionEvent, prev_seen: float | None = None):
+    async def evaluate(self, event: DetectionEvent, prev_seen: float | None = None,
+                       late_s: float | None = None):
         """
         Run all rules against a detection event. `prev_seen` is when the drone
         was last detected before this event (epoch seconds), None if never.
+
+        `late_s` is set when a node delivers a detection long after it was made
+        (an outage). What the drone was doing then is history, so only the "new
+        drone" and "drone returned" rules run, and the alert says it is late.
         """
         self._cleanup_dedup()
         drone = event.drone
@@ -228,6 +233,10 @@ class AlertEngine:
                     "lon": drone.lon,
                 })
 
+        # Everything above describes the drone right now
+        if late_s is not None:
+            alerts = []
+
         # ---- Rule 5: New drone first seen ----
         pool = await get_pool()
         async with pool.acquire() as conn:
@@ -268,6 +277,13 @@ class AlertEngine:
                 "lat": drone.lat,
                 "lon": drone.lon,
             })
+        if late_s is not None:
+            for alert in alerts:
+                alert["description"] += (
+                    f" Reported late: this was {_duration(late_s)} ago, "
+                    f"while {event.node_id} was cut off from the server."
+                )
+
         # Decode make/model from the serial once, attach to every alert for
         # this drone so the notification can name it ("DJI Matrice 4TD").
         ident = rid_identity.enrich(drone.id_type, drone.id)
