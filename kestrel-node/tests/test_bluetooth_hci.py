@@ -376,7 +376,7 @@ class TestAssembler:
     def test_ruko_rotation_produces_position(self):
         a = RIDAssembler(publish_interval=1.0)
         s1 = a.feed(MAC, basic_id(1, SERIAL), "bluetooth", now=0.0)
-        assert s1 is not None and s1.lat == 0.0                 # identity first
+        assert s1 is not None and s1.lat is None                # identity first
         assert a.feed(MAC, basic_id(2, CAA), "bluetooth", now=0.3) is None
         assert a.feed(MAC, operator_id_empty(), "bluetooth", now=0.6) is None
         assert a.feed(MAC, location(), "bluetooth", now=0.8) is None   # rate limited
@@ -411,13 +411,13 @@ class TestAssembler:
         a = RIDAssembler(publish_interval=0.0)
         s = a.feed(MAC, basic_id(1, SERIAL), "bluetooth", now=0.0)
         a.feed(MAC, location(), "bluetooth", now=0.1)
-        assert s.lat == 0.0
+        assert s.lat is None
 
     def test_transmitters_are_separate(self):
         a = RIDAssembler(publish_interval=0.0)
         a.feed("AA", location(), "bluetooth", now=0.0)
         s = a.feed("BB", basic_id(1, SERIAL), "bluetooth", now=0.1)
-        assert s.lat == 0.0
+        assert s.lat is None
 
     def test_silent_transmitters_expire(self):
         a = RIDAssembler(ttl=30.0)

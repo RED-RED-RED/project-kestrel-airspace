@@ -111,12 +111,15 @@ function detailText(r) {
   switch (r.kind) {
     case 'wifi': {
       const parts = [d.iface, `${n(d.frames_per_min)} frames/min`, `${n(d.rid_10m)} RID /10 min`]
+      // Remote ID heard without a drone ID, shown as an unidentified contact
+      if (d.no_id_10m) parts.push(`${n(d.no_id_10m)} without an ID`)
       if (d.hop_errors_per_min) parts.push(`${d.hop_errors_per_min} channel errors/min`)
       return parts.filter(Boolean).join(' · ')
     }
     case 'bt':
       return [d.hci, d.long_range ? 'Long Range on' : 'Long Range off',
-              `${n(d.adverts_per_min)} adverts/min`, `${n(d.rid_10m)} RID /10 min`]
+              `${n(d.adverts_per_min)} adverts/min`, `${n(d.rid_10m)} RID /10 min`,
+              d.no_id_10m ? `${n(d.no_id_10m)} without an ID` : null]
         .filter(Boolean).join(' · ')
     case 'sdr': {
       const bands = (d.bands || []).map(b => SDR_BANDS[b] || b).join(' ')

@@ -26,18 +26,22 @@ def test_drone_prefers_rid_height():
 
 
 def test_drone_estimates_from_geodetic_when_height_missing():
-    # ODID "unknown" height decodes to 0.0 on the node
-    assert resolve_drone_agl(0.0, GROUND_M + 80, GROUND_M) == (80.0, "est")
     assert resolve_drone_agl(None, GROUND_M + 80, GROUND_M) == (80.0, "est")
 
 
 def test_drone_estimate_clamps_below_ground_to_zero():
-    assert resolve_drone_agl(0.0, GROUND_M - 15, GROUND_M) == (0.0, "est")
+    assert resolve_drone_agl(None, GROUND_M - 15, GROUND_M) == (0.0, "est")
 
 
 def test_drone_nothing_usable():
-    assert resolve_drone_agl(0.0, 0.0, GROUND_M) == (None, None)
-    assert resolve_drone_agl(0.0, GROUND_M + 50, 0.0) == (None, None)   # node has no fix
+    assert resolve_drone_agl(None, None, GROUND_M) == (None, None)
+    assert resolve_drone_agl(None, GROUND_M + 50, None) == (None, None)   # node has no fix
+
+
+def test_zero_is_a_measurement():
+    assert resolve_drone_agl(0.0, GROUND_M + 80, GROUND_M) == (0.0, "rid")   # on the ground
+    assert resolve_drone_agl(None, 0.0, -20.0) == (20.0, "est")
+    assert resolve_drone_agl(None, 30.0, 0.0) == (30.0, "est")               # node at sea level
 
 
 def test_aircraft_prefers_geometric():
@@ -50,6 +54,11 @@ def test_aircraft_falls_back_to_baro():
     ground_ft = GROUND_M * FT_PER_M
     agl, src = resolve_aircraft_agl_ft(None, ground_ft + 1200, GROUND_M)
     assert src == "baro" and agl == 1200
+
+
+def test_aircraft_agl_unknown_without_node_altitude():
+    # Taking the ground as 0 m put a 300 ft helicopter in Denver at 5,500 ft
+    assert resolve_aircraft_agl_ft(5580.0, 5500.0, None) == (None, None)
 
 
 def test_aircraft_no_altitude():

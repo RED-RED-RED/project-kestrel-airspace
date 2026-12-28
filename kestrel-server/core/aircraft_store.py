@@ -39,9 +39,10 @@ class AircraftStore:
             self._ac[icao] = {**ac, "node_id": node_id, "updated": now}
 
     def current(self) -> list[dict]:
-        """Live aircraft, expired entries dropped."""
+        """Live aircraft. Dropped once the position, not just the last message, expires."""
         now = time.time()
-        self._ac = {k: v for k, v in self._ac.items() if now - v["updated"] <= self.ttl_s}
+        self._ac = {k: v for k, v in self._ac.items()
+                    if now - v["updated"] + (v.get("seen_pos") or 0.0) <= self.ttl_s}
         return list(self._ac.values())
 
     def reporting_nodes(self, within_s: float) -> list[str]:

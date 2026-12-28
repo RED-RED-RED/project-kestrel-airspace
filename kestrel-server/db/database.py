@@ -255,6 +255,10 @@ async def _create_schema(pool: Pool):
             ("agl_m",               "REAL"),
             ("agl_src",             "TEXT"),
             ("height_type",         "TEXT"),
+            # When lat/lon was reported; last_seen moves without a position too
+            ("pos_at",              "TIMESTAMPTZ"),
+            # Unidentified contacts: the drone ID the same radio sent later
+            ("identified_as",       "TEXT"),
         ]:
             try:
                 await conn.execute(

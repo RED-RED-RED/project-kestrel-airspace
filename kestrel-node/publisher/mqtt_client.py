@@ -31,6 +31,10 @@ log = logging.getLogger("mqtt")
 # than this (broker outage) is dropped instead of being replayed as current.
 SNAPSHOT_MAX_AGE_S = 60.0
 
+# Sent as `v` in every message. From 2 on, null means "unknown" and 0 is a real
+# reading; before that both were sent as 0.
+PAYLOAD_VERSION = 2
+
 
 @dataclass
 class _Message:
@@ -163,14 +167,14 @@ class MQTTPublisher:
         node_id: str,
         transport: str,
         frame: RIDFrame,
-        rssi: int,
+        rssi: Optional[int],
         src_addr: str,
-        node_lat: float,
-        node_lon: float,
-        node_alt: float,
+        node_lat: Optional[float],
+        node_lon: Optional[float],
+        node_alt: Optional[float],
         band: Optional[str] = None,
     ):
-        """Enqueue a drone detection event. Non-blocking."""
+        """Enqueue a drone detection event. Non-blocking. None = unknown."""
         payload = {
             "node_id": node_id,
             "transport": transport,
@@ -185,10 +189,11 @@ class MQTTPublisher:
             "drone": {
                 "id":           frame.drone_id,
                 "id_type":      frame.id_type,
-                "ua_type":      frame.ua_type,
+                "ua_type":      frame.ua_type or None,
                 "status":       frame.status,
                 "lat":          frame.lat,
                 "lon":          frame.lon,
+                "location_age_s": frame.location_age_s,
                 "alt_baro":     frame.alt_baro,
                 "alt_geo":      frame.alt_geo,
                 "height_agl":   frame.height_agl,
@@ -196,10 +201,10 @@ class MQTTPublisher:
                 "speed_h":      frame.speed_h,
                 "speed_v":      frame.speed_v,
                 "heading":      frame.heading,
-                "operator_id":  frame.operator_id,
+                "operator_id":  frame.operator_id or None,
                 "operator_lat": frame.operator_lat,
                 "operator_lon": frame.operator_lon,
-                "description":  frame.description,
+                "description":  frame.description or None,
             },
             "ts": frame.timestamp,
         }
@@ -336,7 +341,8 @@ class MQTTPublisher:
         if msg.snapshot and waited > SNAPSHOT_MAX_AGE_S:
             return True
         try:
-            body = json.dumps({**msg.payload, "queued_s": round(waited, 3)},
+            body = json.dumps({"v": PAYLOAD_VERSION, **msg.payload,
+                               "queued_s": round(waited, 3)},
                               separators=(",", ":"))   # compact: no spaces
             rc = self._client.publish(msg.topic, body, qos=msg.qos).rc
         except Exception as e:

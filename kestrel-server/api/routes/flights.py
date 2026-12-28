@@ -73,9 +73,10 @@ async def list_flights(
             FROM detections
             WHERE detected_at > NOW() - INTERVAL '{window}'
               AND drone_lat IS NOT NULL AND drone_lon IS NOT NULL
+              AND NOT (drone_lat = 0 AND drone_lon = 0)   -- "unknown" in older rows
             ORDER BY drone_id, detected_at
         """)
-        dicts = [dict(r) for r in rows]
+        dicts = [F.clear_unknown(dict(r)) for r in rows]
         tmap = await _threat_map(conn, {d["drone_id"] for d in dicts})
 
     sessions = F.sessionize(dicts, settings.flight_gap_s)
@@ -110,10 +111,11 @@ async def _load_flight(flight_id: str):
             FROM detections
             WHERE drone_id = $1
               AND drone_lat IS NOT NULL AND drone_lon IS NOT NULL
+              AND NOT (drone_lat = 0 AND drone_lon = 0)   -- "unknown" in older rows
               AND detected_at > NOW() - INTERVAL '31 days'
             ORDER BY detected_at
         """, drone_id)
-        dicts = [dict(r) for r in rows]
+        dicts = [F.clear_unknown(dict(r)) for r in rows]
         tmap = await _threat_map(conn, {drone_id})
 
     for s in F.sessionize(dicts, settings.flight_gap_s):

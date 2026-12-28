@@ -577,10 +577,11 @@ GET  /api/flights/rf-contacts           No-RID / RF-only contacts over a range
 | Category | Level | Trigger |
 |---|---|---|
 | `no_rid` | HIGH | Drone airborne above threshold altitude with no operator ID |
+| `unidentified_drone` | HIGH / MEDIUM | Remote ID broadcast with no drone ID, tracked by radio address as `UNID-…`. HIGH from 30 m up. Once per contact and level, and at most one per level every 10 min per node, since the address can keep changing. The other drone rules don't apply to these contacts |
 | `speed` | MEDIUM | Horizontal speed exceeds configured threshold (default 30 m/s) |
 | `altitude` | MEDIUM | Above 400 ft AGL without operator ID (AGL from the drone's own height, or estimated from the node's ground elevation) |
-| `spoofed_position` | HIGH | Drone reporting position at (0, 0) while airborne |
-| `operator_spoof` | MEDIUM | Broadcast operator position is farther than `alert_operator_max_km` (default 5 km) from the drone, or null (0, 0) — a tampered/spoofed operator field. The map draws the pilot tether in red. |
+| `no_position` | LOW | Drone more than 10 m up that has reported no position for 30 s. Remote ID sends 0, 0 for "no position", so that isn't treated as spoofing |
+| `operator_spoof` | MEDIUM | Broadcast operator position is farther than `alert_operator_max_km` (default 5 km) from the drone — a tampered/spoofed operator field. The map draws the pilot tether in red. |
 | `new_drone` | LOW | First detection of a drone ID in the database |
 | `returning_drone` | MEDIUM | Known drone detected again after `alert_returning_drone_after_s` without a detection (default 15 min). Can be switched off in Settings |
 | `threat_score` | HIGH | Threat score crosses into ≥ 70 band |
@@ -619,6 +620,8 @@ Each active drone receives a score from 0–100:
 | Single node only | **7** | Only one KESTREL node detecting the drone |
 | Stale GPS | **4** | `last_seen` timestamp drifting behind wall clock |
 | No self-ID | **3** | Missing description string |
+
+A contact that sends no drone ID scores at least 40, and at least 70 from 30 m up.
 
 **≥ 70 → HIGH** · **40–69 → MEDIUM** · **< 40 → LOW**
 
@@ -715,10 +718,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and workflow.
 
 | Suite | Covers | Tests |
 |---|---|---|
-| KESTREL-NODE | Remote ID parser + wire formats, GPS (UBX, survey-in, jamming, altitude, signal strength), Wi-Fi NAN, Bluetooth HCI, SDR classifier + scanner, ADS-B, settings, MQTT fallback, radio health | 255 |
-| KESTREL Server | Alert engine, AGL, low-aircraft advisory, trilateration + threat scoring, RF pipeline, flights, registry, Remote ID identity, settings, node watchdog, radio status, notifier, aircraft feed, API key | 198 |
+| KESTREL-NODE | Remote ID parser + wire formats, GPS (UBX, survey-in, jamming, altitude, signal strength), Wi-Fi NAN, Bluetooth HCI, SDR classifier + scanner, ADS-B, settings, MQTT fallback, radio health, unknown and expired values | 305 |
+| KESTREL Server | Alert engine, AGL, low-aircraft advisory, trilateration + threat scoring, RF pipeline, flights, registry, Remote ID identity, settings, node watchdog, radio status, notifier, aircraft feed, API key, late and unknown values | 277 |
 | Calibration | Engine, collector, config writer | 31 |
-| **Total** | | **484** |
+| **Total** | | **613** |
 
 CI runs all three suites plus the dashboard build on every push.
 

@@ -129,10 +129,10 @@ class TrilaterationResult:
     est_lat:          float
     est_lon:          float
     est_radius_m:     float   # 68% confidence radius
-    broadcast_lat:    float
-    broadcast_lon:    float
-    mismatch_m:       float   # distance between broadcast and estimated position
-    spoof_confidence: float   # 0.0–1.0
+    broadcast_lat:    Optional[float]   # None: the drone reported no position
+    broadcast_lon:    Optional[float]
+    mismatch_m:       Optional[float]   # broadcast vs. estimated; None without a broadcast
+    spoof_confidence: Optional[float]   # 0.0–1.0; None without a broadcast
     node_count:       int
     ts:               float
 
@@ -153,8 +153,8 @@ class TrilaterationEngine:
     def update(
         self,
         drone_id: str,
-        broadcast_lat: float,
-        broadcast_lon: float,
+        broadcast_lat: Optional[float],
+        broadcast_lon: Optional[float],
         observation: NodeObservation,
     ) -> Optional[TrilaterationResult]:
         """
@@ -201,8 +201,8 @@ class TrilaterationEngine:
     def _compute(
         self,
         drone_id: str,
-        broadcast_lat: float,
-        broadcast_lon: float,
+        broadcast_lat: Optional[float],
+        broadcast_lon: Optional[float],
         observations: list[NodeObservation],
     ) -> Optional[TrilaterationResult]:
         """
@@ -279,11 +279,15 @@ class TrilaterationEngine:
             confidence_radius = float(np.clip(rmse, 20.0, 500.0))
 
             # ── Mismatch vs. broadcast position ────────────────────────────
-            mismatch_m = _haversine_m(est_lat, est_lon, broadcast_lat, broadcast_lon)
+            mismatch_m = spoof_confidence = None
+            if broadcast_lat is not None and broadcast_lon is not None:
+                mismatch_m = round(
+                    _haversine_m(est_lat, est_lon, broadcast_lat, broadcast_lon), 1)
 
-            # ── Spoof confidence ────────────────────────────────────────────
-            # Sigmoid: 0.5 at threshold, approaching 1.0 beyond 3x threshold
-            spoof_confidence = _sigmoid((mismatch_m - SPOOF_THRESHOLD_M) / 150.0)
+                # Spoof confidence. Sigmoid: 0.5 at threshold, approaching 1.0
+                # beyond 3x threshold
+                spoof_confidence = round(
+                    _sigmoid((mismatch_m - SPOOF_THRESHOLD_M) / 150.0), 3)
 
             return TrilaterationResult(
                 drone_id         = drone_id,
@@ -292,8 +296,8 @@ class TrilaterationEngine:
                 est_radius_m     = round(confidence_radius, 1),
                 broadcast_lat    = broadcast_lat,
                 broadcast_lon    = broadcast_lon,
-                mismatch_m       = round(mismatch_m, 1),
-                spoof_confidence = round(spoof_confidence, 3),
+                mismatch_m       = mismatch_m,
+                spoof_confidence = spoof_confidence,
                 node_count       = len(observations),
                 ts               = time.time(),
             )

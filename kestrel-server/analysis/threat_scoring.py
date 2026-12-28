@@ -29,6 +29,8 @@ import math
 import time
 from dataclasses import dataclass, field
 
+from analysis.unidentified import is_unidentified
+
 log = logging.getLogger("threat")
 
 # ── Threat levels ──────────────────────────────────────────────────────────────
@@ -40,6 +42,10 @@ FAA_MAX_ALT_FT   = 400.0
 FAA_MAX_ALT_M    = FAA_MAX_ALT_FT * 0.3048   # 121.92 m
 MAX_SANE_SPEED   = 50.0   # m/s — above this is physically implausible for consumer drones
 HIGH_SPEED_WARN  = 25.0   # m/s — above this raises concern
+
+# Lowest score for a contact that sends no drone ID: medium, and high once it is
+# this far above the ground.
+UNIDENTIFIED_HIGH_AGL_M = 30.0
 
 # ── Factor weights (must sum to 100) ──────────────────────────────────────────
 WEIGHTS = {
@@ -116,21 +122,12 @@ class ThreatScorer:
             f.no_operator_id = 0.5
 
         # ── Factor 2: Position mismatch (MLAT vs. broadcast) ───────────────
-        if mlat_result is not None:
+        # A drone that hasn't reported a position is not a mismatch.
+        if mlat_result is not None and mlat_result.mismatch_m is not None:
             # Sigmoid centred at 250m: 0→0.02, 250m→0.5, 500m→0.88, 1000m→0.99
             f.position_mismatch = _sigmoid(
                 (mlat_result.mismatch_m - 250.0) / 150.0
             )
-
-            # Null-island special case: broadcast (0,0) always suspicious
-            blat = drone.get("lat", 0.0) or 0.0
-            blon = drone.get("lon", 0.0) or 0.0
-            if abs(blat) < 0.01 and abs(blon) < 0.01:
-                f.position_mismatch = max(f.position_mismatch, 0.9)
-
-        elif (drone.get("lat", 0.0) or 0.0) == 0.0 and (drone.get("lon", 0.0) or 0.0) == 0.0:
-            # No MLAT but coordinates are (0,0) — still suspicious
-            f.position_mismatch = 0.85
 
         # ── Factor 3: High altitude without operator ID ────────────────────
         # Resolved AGL (analysis/agl.py); rows from before that column existed
@@ -200,6 +197,9 @@ class ThreatScorer:
             WEIGHTS[name] * getattr(f, name)
             for name in WEIGHTS
         )
+        if is_unidentified(drone.get("drone_id")):
+            f.score = max(f.score, HIGH_THRESHOLD if alt_agl >= UNIDENTIFIED_HIGH_AGL_M
+                          else MEDIUM_THRESHOLD)
         f.score = round(min(f.score, 100.0), 1)
 
         f.level = (

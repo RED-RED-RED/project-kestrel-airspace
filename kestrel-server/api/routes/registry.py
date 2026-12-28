@@ -14,6 +14,7 @@ from fastapi import APIRouter, Body, HTTPException
 
 from db.database import get_pool
 from analysis import rid_identity
+from analysis.unidentified import ID_TYPE as UNIDENTIFIED
 from core import drone_registry
 
 log = logging.getLogger("registry-route")
@@ -29,7 +30,11 @@ async def list_categories():
 
 @router.get("")
 async def list_drones():
-    """Every drone ever seen, with identity, annotation, and note count."""
+    """
+    Every drone ever seen, with identity, annotation, and note count.
+    Unidentified contacts can be many (one per radio address), so they are
+    listed for a day, or for good once annotated.
+    """
     pool = await get_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch("""
@@ -41,8 +46,12 @@ async def list_drones():
                    (SELECT COUNT(*) FROM drone_notes n WHERE n.drone_id = t.drone_id) AS note_count
             FROM drone_tracks t
             LEFT JOIN drone_registry r ON r.drone_id = t.drone_id
+            WHERE t.id_type IS DISTINCT FROM $1
+               OR t.last_seen > NOW() - INTERVAL '1 day'
+               OR r.drone_id IS NOT NULL
+               OR EXISTS (SELECT 1 FROM drone_notes n WHERE n.drone_id = t.drone_id)
             ORDER BY t.last_seen DESC
-        """)
+        """, UNIDENTIFIED)
     out = []
     for r in rows:
         d = dict(r)

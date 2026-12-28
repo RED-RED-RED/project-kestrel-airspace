@@ -134,7 +134,7 @@ class WiFiNANScanner:
             f"Wi-Fi {self.band} GHz", iface=iface, channels=list(self.channels),
         )
         self._parser = OpenDroneIDParser()
-        self._seen: dict[str, float] = {}   # dedup: drone_id → last_seen timestamp
+        self._seen: dict[str, float] = {}   # dedup: drone_id, or address if none → last_seen
         self._dedup_window = 2.0            # seconds
 
     # ------------------------------------------------------------------ #
@@ -211,7 +211,7 @@ class WiFiNANScanner:
     def status(self) -> dict:
         """Live health snapshot for the heartbeat."""
         snap = self.health.snapshot({
-            "frames_per_min": "frames", "rid_10m": "rid", "hop_errors_per_min": "hop_errors",
+            "frames_per_min": "frames", "rid_10m": "rid", "no_id_10m": "no_id", "hop_errors_per_min": "hop_errors",
         })
         return _flag_quiet(snap, "frames_per_min", "no frames received in the last minute")
 
@@ -256,16 +256,17 @@ class WiFiNANScanner:
         for frame in frames:
             # Dedup: skip if we saw this drone very recently
             now = time.time()
-            last = self._seen.get(frame.drone_id, 0)
+            key = frame.drone_id or src_mac
+            last = self._seen.get(key, 0)
             if now - last < self._dedup_window:
                 continue
 
             log.info(
-                f"[{self._label}] RID id={frame.drone_id}  "
-                f"rssi={rssi} dBm  {frame.lat:.5f},{frame.lon:.5f}"
+                f"[{self._label}] RID id={frame.drone_id or 'none, from ' + src_mac}  "
+                f"rssi={rssi if rssi is not None else '?'} dBm  {frame.position_text()}"
             )
 
-            self.health.count("rid")
+            self.health.count("rid" if frame.drone_id else "no_id")
             self.publisher.publish_detection(
                 node_id=self.node_id,
                 transport="wifi_nan",
@@ -277,7 +278,7 @@ class WiFiNANScanner:
                 node_alt=self.gps.alt,
                 band=self.band,
             )
-            self._seen[frame.drone_id] = now
+            self._seen[key] = now
 
     @staticmethod
     def extract_nan_rid_payload(pkt) -> Optional[bytes]:
@@ -337,16 +338,17 @@ class WiFiNANScanner:
 
         for frame in frames:
             now  = time.time()
-            last = self._seen.get(frame.drone_id, 0)
+            key = frame.drone_id or src_mac
+            last = self._seen.get(key, 0)
             if now - last < self._dedup_window:
                 continue
 
             log.info(
-                f"[{self._label}] RID(beacon) id={frame.drone_id}  "
-                f"rssi={rssi} dBm  {frame.lat:.5f},{frame.lon:.5f}"
+                f"[{self._label}] RID(beacon) id={frame.drone_id or 'none, from ' + src_mac}  "
+                f"rssi={rssi if rssi is not None else '?'} dBm  {frame.position_text()}"
             )
 
-            self.health.count("rid")
+            self.health.count("rid" if frame.drone_id else "no_id")
             self.publisher.publish_detection(
                 node_id=self.node_id,
                 transport="wifi_beacon",
@@ -358,7 +360,7 @@ class WiFiNANScanner:
                 node_alt=self.gps.alt,
                 band=self.band,
             )
-            self._seen[frame.drone_id] = now
+            self._seen[key] = now
 
     def _extract_beacon_rid_payload(self, pkt) -> Optional[bytes]:
         """
@@ -392,17 +394,17 @@ class WiFiNANScanner:
             elt = elt.payload if hasattr(elt.payload, "ID") else None
         return None
 
-    def _extract_rssi(self, pkt) -> int:
-        """Pull RSSI from RadioTap header. Returns 0 if unavailable."""
+    def _extract_rssi(self, pkt) -> Optional[int]:
+        """Pull RSSI from RadioTap header. Returns None if unavailable."""
         try:
             if pkt.haslayer(RadioTap):
                 rt = pkt[RadioTap]
                 # RadioTap dBm_AntSignal field
                 if hasattr(rt, "dBm_AntSignal"):
-                    return int(rt.dBm_AntSignal)
+                    return int(rt.dBm_AntSignal) or None   # 0 dBm: driver has none
         except Exception:
             pass
-        return 0
+        return None
 
     def _channel_hopper(self):
         """

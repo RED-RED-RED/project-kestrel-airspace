@@ -84,8 +84,8 @@ class TestLocation:
         assert abs(f.alt_baro - 42.0) < 1.0
         assert f.speed_h == pytest.approx(5.0, abs=0.5)
 
-    def test_unknown_alt_returns_zero(self):
-        """ODID 'unknown' altitude (-1000 m, raw 0) decodes to 0.0, JSON-safe."""
+    def test_unknown_alt_is_none(self):
+        """ODID 'unknown' altitude (-1000 m, raw 0) decodes to None."""
         data = bytearray(self._make_location_frame(lat=0, lon=0))
         struct.pack_into("<H", data, 13, 0)  # alt_baro = invalid
         data = bytes(data)
@@ -95,7 +95,7 @@ class TestLocation:
         pack = bytes([(MsgType.MESSAGE_PACK << 4), 0x19, 2]) + basic + data
 
         frames = OpenDroneIDParser().parse(pack)
-        assert frames and frames[0].alt_baro == 0.0
+        assert frames and frames[0].alt_baro is None
 
     def _parse_one(self, loc):
         basic = (bytes([0x00, 0x12]) + b"HEIGHTREF\x00" * 3)[:25]

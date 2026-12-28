@@ -228,7 +228,10 @@ export const useStore = create((set, get) => ({
           status:  payload.status,
           ...(payload.data?.system || {}),
           ...(payload.data?.gps ? {
-            lat: payload.data.gps.lat, lon: payload.data.gps.lon, gps: payload.data.gps } : {}),
+            // null until the node's first fix: keep the last known position
+            lat: payload.data.gps.lat ?? s.nodes[payload.node_id]?.lat,
+            lon: payload.data.gps.lon ?? s.nodes[payload.node_id]?.lon,
+            gps: payload.data.gps } : {}),
           // Full per-radio status rides on some heartbeats only; keep the last one
           ...(Array.isArray(payload.data?.radio_status)
             ? { radio_status: payload.data.radio_status, radio_status_at: new Date().toISOString() } : {}),
@@ -454,6 +457,25 @@ export function fmtAlt(metres, imperial) {
 // ingest (RID height field, else geodetic altitude minus the node's ground).
 // Rows from before that existed fall back to the drone's own height field.
 export const droneAgl = d => d?.agl_m ?? (d?.height_agl || null)
+
+// Contacts that send Remote ID without a drone ID. The server names them after
+// their radio address (analysis/unidentified.py).
+export const isUnidentified = d => (d?.drone_id || '').startsWith('UNID-')
+export const ridBadge = d => isUnidentified(d) ? 'NO ID' : d?.has_valid_rid ? 'OK' : 'NO RID'
+
+// 0,0 is what older rows hold for a position that was never reported.
+export const hasPosition = d => d?.lat != null && d?.lon != null && !(d.lat === 0 && d.lon === 0)
+
+// A drone can still be heard without saying where it is. Past this age (s) its
+// last reported position is dimmed on the map.
+export const isPositionOld = d => (d?.pos_age_s ?? 0) > 30
+
+// "45 s ago" once the position lags behind, '' while it's current.
+export function posAge(d) {
+  const s = d?.pos_age_s
+  if (!hasPosition(d) || s == null || s < 10) return ''
+  return s < 120 ? `${s} s ago` : `${Math.round(s / 60)} min ago`
+}
 
 // AGL with units; "~" marks an estimate from the node's ground elevation.
 export function fmtAgl(d, imperial) {

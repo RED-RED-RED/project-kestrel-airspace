@@ -88,6 +88,14 @@ SVIN_ACC_LIMIT_01MM  = 30000  # 3.0 m expressed in 0.1 mm units
 # (BU-353S4) send GSV only every 5 s; u-blox sends it every second.
 GSV_MAX_AGE_S = 15
 
+# A fix this old is no longer a fix: the receiver reports one every second, so
+# it has gone quiet. The last position is kept, since nodes rarely move.
+FIX_MAX_AGE_S = 15
+
+# RMC repeats the position in GGA / NAV-PVT with less detail, so it's only used
+# when neither has reported for this long.
+RMC_FALLBACK_S = 5
+
 
 # ── UBX frame helpers ──────────────────────────────────────────────────────
 
@@ -383,6 +391,16 @@ def _ecef_to_llh(x: float, y: float, z: float) -> Tuple[float, float, float]:
     return math.degrees(lat), math.degrees(lon), alt
 
 
+def _age(at: Optional[float]) -> float:
+    """Seconds since a monotonic time, infinite if it never happened."""
+    return math.inf if at is None else time.monotonic() - at
+
+
+def _duration(seconds: float) -> str:
+    mins = int(seconds // 60)
+    return f"{mins} min" if mins < 120 else f"{mins // 60} h"
+
+
 # ── Main daemon ────────────────────────────────────────────────────────────
 
 class GPSDaemon:
@@ -409,10 +427,15 @@ class GPSDaemon:
         self._survey_state_path = survey_state_path
 
         self._lock       = threading.Lock()
-        self._lat:       float = 0.0
-        self._lon:       float = 0.0
-        self._alt:       float = 0.0
-        self._has_fix:   bool  = False
+        # Last known position, None until the first fix
+        self._lat:       Optional[float] = None
+        self._lon:       Optional[float] = None
+        self._alt:       Optional[float] = None
+        # Monotonic times, None until the first one
+        self._fix_at:    Optional[float] = None   # last valid position
+        self._report_at: Optional[float] = None   # last GGA / NAV-PVT, fix or not
+        self._last_rx:   Optional[float] = None   # last byte from the port
+        self._has_fix:   bool  = False            # as of the last report
         self._satellites: int  = 0
         self._fix_event  = threading.Event()
 
@@ -439,24 +462,32 @@ class GPSDaemon:
     # ── Thread-safe properties ─────────────────────────────────────────────
 
     @property
-    def lat(self) -> float:
+    def lat(self) -> Optional[float]:
         with self._lock: return self._lat
 
     @property
-    def lon(self) -> float:
+    def lon(self) -> Optional[float]:
         with self._lock: return self._lon
 
     @property
-    def alt(self) -> float:
+    def alt(self) -> Optional[float]:
         with self._lock: return self._alt
 
     @property
     def has_fix(self) -> bool:
-        with self._lock: return self._has_fix
+        """True while the receiver is reporting a position (not just had one)."""
+        with self._lock: return self._fix_current()
 
     @property
     def satellites(self) -> int:
-        with self._lock: return self._satellites
+        with self._lock: return self._sats_current()
+
+    # Call these two with the lock held
+    def _fix_current(self) -> bool:
+        return self._has_fix and _age(self._fix_at) < FIX_MAX_AGE_S
+
+    def _sats_current(self) -> int:
+        return self._satellites if _age(self._report_at) < FIX_MAX_AGE_S else 0
 
     def signal(self) -> Tuple[Optional[int], Optional[int]]:
         """
@@ -501,7 +532,8 @@ class GPSDaemon:
     def radio_status(self) -> dict:
         """GPS entry for the heartbeat's per-radio status."""
         with self._lock:
-            has_fix, sats = self._has_fix, self._satellites
+            has_fix, sats = self._fix_current(), self._sats_current()
+            fix_age_s = _age(self._fix_at)
             jam, spoof = self._jamming_state, self._spoofing_state
         heard, cno_max = self.signal()
         detail = {
@@ -516,12 +548,16 @@ class GPSDaemon:
             detail.update(jamming=jam, spoofing=spoof, survey=self._survey_complete)
         if not self._port_open:
             state, err = "down", self._port_error or "GPS serial port not open"
+        elif _age(self._last_rx) > FIX_MAX_AGE_S:
+            state, err = "down", "no data from the receiver"
         elif spoof in ("spoofing", "multiple"):
             state, err = "degraded", f"spoofing indicated ({spoof})"
         elif jam in ("warning", "critical"):
             state, err = "degraded", f"jamming {jam}"
         elif not has_fix:
             state, err = "degraded", "no fix"
+            if 60 <= fix_age_s < math.inf:
+                err = f"no fix for {_duration(fix_age_s)}, using last position"
         else:
             state, err = "running", None
         out = {"id": "gps", "kind": "gps", "label": "GPS", "state": state,
@@ -529,6 +565,12 @@ class GPSDaemon:
         if err:
             out["error"] = err
         return out
+
+    def _port_down(self, reason: str) -> None:
+        with self._lock:
+            self._port_open, self._port_error = False, reason
+            self._has_fix = False
+            self._satellites = 0
 
     def heartbeat_extras(self) -> dict:
         """Extra fields to merge into the MQTT heartbeat payload."""
@@ -567,6 +609,7 @@ class GPSDaemon:
 
                 with serial.Serial(active_port, self.baud, timeout=1) as ser:
                     log.info(f"GPS serial opened: {active_port} ({active_mode})")
+                    self._last_rx = time.monotonic()
                     self._port_open, self._port_error = True, None
                     if self._is_ublox:
                         self._init_ublox(ser)
@@ -578,6 +621,7 @@ class GPSDaemon:
                             byte = ser.read(1)
                             if not byte:
                                 continue
+                            self._last_rx = time.monotonic()
                             b = byte[0]
 
                             if b == ord("$"):
@@ -599,18 +643,20 @@ class GPSDaemon:
                                 ser.write(build_ubx(UBX_CLASS_NAV, UBX_NAV_SVIN, b""))
                                 svin_last_poll = time.time()
 
-                        except serial.SerialException as e:
+                        except OSError as e:        # includes SerialException
                             log.warning(f"GPS read error: {e}")
-                            self._port_open, self._port_error = False, f"read error: {e}"
+                            self._port_down(f"read error: {e}")
                             break
 
             except RuntimeError as e:
                 log.error(f"GPS port detection failed: {e} — retrying in 30 s")
-                self._port_open, self._port_error = False, f"no GPS found: {e}"
+                self._port_down(f"no GPS found: {e}")
                 time.sleep(30)
-            except serial.SerialException as e:
+            except Exception as e:
+                # Not only SerialException: unplugging during setup raises
+                # termios.error, which used to end this thread for good.
                 log.error(f"GPS port error: {e} — retrying in 10 s")
-                self._port_open, self._port_error = False, f"port error: {e}"
+                self._port_down(f"port error: {e}")
                 time.sleep(10)
 
         log.info("GPS daemon stopped.")
@@ -748,9 +794,11 @@ class GPSDaemon:
         alt = alt_raw / 1000.0   # mm → metres
 
         with self._lock:
+            self._report_at = time.monotonic()
             self._satellites = num_sv
             if fix_type >= 3:
                 self._pvt_seen = True
+                self._fix_at = self._report_at
                 self._lat = lat
                 self._lon = lon
                 self._alt = alt     # height above ellipsoid (HAE)
@@ -850,9 +898,11 @@ class GPSDaemon:
 
         if isinstance(msg, pynmea2.types.talker.GGA):
             with self._lock:
-                if msg.gps_qual and int(msg.gps_qual) > 0:
-                    self._lat       = float(msg.latitude)  if msg.latitude  else 0.0
-                    self._lon       = float(msg.longitude) if msg.longitude else 0.0
+                self._report_at = time.monotonic()
+                if msg.gps_qual and int(msg.gps_qual) > 0 and msg.lat and msg.lon:
+                    self._fix_at    = self._report_at
+                    self._lat       = float(msg.latitude)
+                    self._lon       = float(msg.longitude)
                     alt, is_hae = gga_alt_hae(msg)
                     # Node altitude is always HAE (matches UBX-NAV-PVT, survey-in,
                     # Remote ID geodetic and ADS-B geometric altitude). A GGA
@@ -864,7 +914,8 @@ class GPSDaemon:
                     if not self._has_fix:
                         log.info(
                             f"GPS fix acquired: {self._lat:.6f}, {self._lon:.6f}, "
-                            f"{self._alt:.1f}m, {self._satellites} sats "
+                            f"{'?' if self._alt is None else round(self._alt, 1)}m, "
+                            f"{self._satellites} sats "
                             f"[{self._active_port}]"
                         )
                     self._has_fix = True
@@ -878,10 +929,12 @@ class GPSDaemon:
             self._parse_gsv(msg)
 
         elif isinstance(msg, pynmea2.types.talker.RMC):
-            if msg.status == "A":
-                with self._lock:
-                    if not self._has_fix:
-                        self._lat     = float(msg.latitude)  if msg.latitude  else 0.0
-                        self._lon     = float(msg.longitude) if msg.longitude else 0.0
-                        self._has_fix = True
-                        self._fix_event.set()
+            with self._lock:
+                if _age(self._report_at) < RMC_FALLBACK_S:
+                    return
+                self._has_fix = bool(msg.status == "A" and msg.lat and msg.lon)
+                if self._has_fix:
+                    self._lat    = float(msg.latitude)
+                    self._lon    = float(msg.longitude)
+                    self._fix_at = time.monotonic()
+                    self._fix_event.set()

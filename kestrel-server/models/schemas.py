@@ -6,7 +6,22 @@ Pydantic v2 models for API request/response validation and serialization.
 
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+
+
+# ------------------------------------------------------------------ #
+# Unknown values
+# ------------------------------------------------------------------ #
+# None means "not reported"; 0.0 is a measurement. Nodes sending payload v2 or
+# later follow that. Older ones send 0.0 for both, so an exact 0.0 altitude or
+# height from them is read as unknown. A position of exactly 0,0 is unknown from
+# any node: that is how Remote ID itself encodes "no value".
+
+def known_position(lat, lon):
+    """(lat, lon), or (None, None) if either is missing or both are 0."""
+    if lat is None or lon is None or (lat == 0 and lon == 0):
+        return None, None
+    return lat, lon
 
 
 # ------------------------------------------------------------------ #
@@ -14,9 +29,28 @@ from pydantic import BaseModel, ConfigDict
 # ------------------------------------------------------------------ #
 
 class NodePosition(BaseModel):
-    lat: float
-    lon: float
-    alt: float = 0.0
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    alt: Optional[float] = None
+
+    @model_validator(mode="after")
+    def _unknown(self):
+        self.lat, self.lon = known_position(self.lat, self.lon)
+        return self
+
+
+class NodeEvent(BaseModel):
+    """What every message about something a node observed has in common."""
+    v: int = 1                             # payload version, see "Unknown values"
+    node_id: str
+    node_position: NodePosition
+    ts: float
+
+    @model_validator(mode="after")
+    def _older_node_altitude(self):
+        if self.v < 2 and self.node_position.alt == 0.0:
+            self.node_position.alt = None
+        return self
 
 
 class Aircraft(BaseModel):
@@ -38,17 +72,15 @@ class Aircraft(BaseModel):
     category: Optional[str] = None         # emitter category, e.g. A7 = helicopter
 
 
-class AircraftReport(BaseModel):
+class AircraftReport(NodeEvent):
     """kestrel/<node>/aircraft — the node's current ADS-B picture (per poll)."""
-    node_id: str
-    node_position: NodePosition
     aircraft: list[Aircraft] = []
     count: int = 0
-    ts: float
 
 
 class NodeHeartbeat(BaseModel):
     """Parsed from MQTT kestrel/<node_id>/heartbeat"""
+    v: int = 1
     node_id: str
     status: str
     ts: float
@@ -62,6 +94,10 @@ class NodeHeartbeat(BaseModel):
     radio_status:   Optional[list[dict]] = None
 
     def model_post_init(self, __context) -> None:
+        g = self.gps
+        g["lat"], g["lon"] = known_position(g.get("lat"), g.get("lon"))
+        if self.v < 2 and g.get("alt") == 0.0:
+            g["alt"] = None
         # Newer nodes carry GPS jamming/spoofing/survey in the GPS radio entry.
         for r in self.radio_status or []:
             if r.get("id") == "gps":
@@ -102,8 +138,9 @@ class DroneData(BaseModel):
     id_type: Optional[str] = None
     ua_type: Optional[str] = None
     status: Optional[str] = None
-    lat: float = 0.0
-    lon: float = 0.0
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    location_age_s: Optional[float] = None # how old lat/lon already was when published
     alt_baro: Optional[float] = None
     alt_geo: Optional[float] = None
     height_agl: Optional[float] = None
@@ -118,17 +155,53 @@ class DroneData(BaseModel):
     operator_lon: Optional[float] = None
     description: Optional[str] = None
 
+    @field_validator("id")
+    @classmethod
+    def _blank_id(cls, v: str) -> str:
+        return v if v.strip() else ""      # none sent, see analysis/unidentified.py
 
-class DetectionEvent(BaseModel):
+    @field_validator("ua_type", "operator_id", "description")
+    @classmethod
+    def _blank_is_unknown(cls, v: Optional[str]) -> Optional[str]:
+        return v if v and v.strip() else None
+
+    @model_validator(mode="after")
+    def _unknown(self):
+        self.lat, self.lon = known_position(self.lat, self.lon)
+        self.operator_lat, self.operator_lon = known_position(self.operator_lat, self.operator_lon)
+        return self
+
+    @property
+    def has_location(self) -> bool:
+        """True if any part of a Remote ID Location message is present."""
+        return any(v is not None for v in (
+            self.lat, self.alt_baro, self.alt_geo, self.height_agl,
+            self.speed_h, self.speed_v, self.heading))
+
+
+class DetectionEvent(NodeEvent):
     """Parsed from MQTT kestrel/<node_id>/detection"""
-    node_id: str
     transport: str
     band: Optional[str] = None
-    rssi: Optional[int] = None
+    rssi: Optional[int] = None             # dBm, None if the radio didn't report it
     src_addr: Optional[str] = None
-    node_position: NodePosition
     drone: DroneData
-    ts: float
+
+    @model_validator(mode="after")
+    def _older_node_values(self):
+        d = self.drone
+        if self.rssi == 0:                 # older Wi-Fi scanners' "unavailable"
+            self.rssi = None
+        if self.v < 2:
+            for k in ("alt_baro", "alt_geo", "height_agl"):
+                if getattr(d, k) == 0.0:
+                    setattr(d, k, None)
+            # No Location message yet: speed and heading are placeholders too
+            if (d.lat is None and d.alt_baro is None and d.alt_geo is None
+                    and d.height_agl is None
+                    and not d.speed_h and not d.speed_v and not d.heading):
+                d.speed_h = d.speed_v = d.heading = None
+        return self
 
 
 class DetectionOut(BaseModel):
@@ -203,12 +276,9 @@ class RFSignal(BaseModel):
     burst_rate_hz: Optional[float] = None   # bursts/sec, if measured
 
 
-class RFDetectionEvent(BaseModel):
+class RFDetectionEvent(NodeEvent):
     """Parsed from MQTT kestrel/<node_id>/rf_detection."""
-    node_id: str
-    node_position: NodePosition
     signal: RFSignal
-    ts: float
     # Stable key for one emitter as seen by one node. The node sets it so repeated
     # detections update a single contact instead of creating new ones.
     contact_key: Optional[str] = None

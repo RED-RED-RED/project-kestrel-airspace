@@ -173,9 +173,10 @@ def _gps(tmp_path):
 def test_gps_states(tmp_path):
     g = _gps(tmp_path)
     assert g.radio_status()["state"] == "down"                    # port never opened
-    g._port_open = True
+    g._port_open, g._last_rx = True, time.monotonic()
     assert g.radio_status()["error"] == "no fix"
     g._has_fix, g._satellites = True, 14
+    g._fix_at = g._report_at = time.monotonic()
     st = g.radio_status()
     assert st["state"] == "running" and st["detail"]["sats"] == 14
     g._is_ublox, g._jamming_state = True, "critical"

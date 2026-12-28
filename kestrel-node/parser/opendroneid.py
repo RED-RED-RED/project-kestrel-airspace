@@ -21,6 +21,7 @@ import struct
 import time
 from dataclasses import dataclass, field
 from enum import IntEnum
+from typing import Optional
 
 log = logging.getLogger(__name__)
 
@@ -90,29 +91,36 @@ class OperationalStatus(IntEnum):
 
 @dataclass
 class RIDFrame:
-    """Aggregated, human-readable Remote ID detection event."""
+    """
+    Aggregated, human-readable Remote ID detection event.
+
+    None means the drone hasn't sent the value, or sent the standard's
+    "unknown" marker. 0.0 is always a real reading.
+    """
 
     # Source
-    drone_id: str = ""              # From BasicID
+    drone_id: str = ""              # From BasicID; "" if the drone sends none
     id_type: str = ""               # "serial", "caa_reg", etc.
     ua_type: str = ""               # "helicopter_mr", "aeroplane", etc.
 
     # Location
-    lat: float = 0.0
-    lon: float = 0.0
-    alt_baro: float = 0.0           # Barometric altitude, meters
-    alt_geo: float = 0.0            # Geodetic (GPS) altitude, meters
-    height_agl: float = 0.0         # Height field, meters (reference in height_type)
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    alt_baro: Optional[float] = None    # Barometric altitude, meters
+    alt_geo: Optional[float] = None     # Geodetic (GPS) altitude, meters
+    height_agl: Optional[float] = None  # Height field, meters (reference in height_type)
     height_type: str = ""           # "takeoff" | "ground" (Location HeightType bit); "" = no Location yet
-    speed_h: float = 0.0            # Horizontal speed m/s
-    speed_v: float = 0.0            # Vertical speed m/s
-    heading: float = 0.0            # Degrees true north
+    speed_h: Optional[float] = None     # Horizontal speed m/s
+    speed_v: Optional[float] = None     # Vertical speed m/s
+    heading: Optional[float] = None     # Degrees true north
     status: str = "undeclared"      # airborne / ground / emergency
+    location_age_s: Optional[float] = None  # Age of the Location message when it
+                                            # came in an earlier packet (assembler)
 
     # Operator
     operator_id: str = ""           # From OperatorID message
-    operator_lat: float = 0.0
-    operator_lon: float = 0.0
+    operator_lat: Optional[float] = None
+    operator_lon: Optional[float] = None
 
     # Self-ID
     description: str = ""
@@ -121,6 +129,30 @@ class RIDFrame:
     transport: str = ""             # "wifi_nan" or "bluetooth"
     timestamp: float = field(default_factory=time.time)
     raw_hex: str = ""
+
+    def has_data(self) -> bool:
+        """True if the drone has sent anything about itself besides an ID."""
+        return bool(self.status != "undeclared" or self.lat is not None
+                    or self.height_type                  # any Location message
+                    or self.operator_lat is not None
+                    or self.operator_id or self.description)
+
+    def clear_location(self):
+        """Forget everything that comes from the Location message."""
+        self.lat = self.lon = None
+        self.alt_baro = self.alt_geo = self.height_agl = None
+        self.height_type = ""
+        self.speed_h = self.speed_v = self.heading = None
+        self.status = "undeclared"
+
+    def clear_operator_position(self):
+        self.operator_lat = self.operator_lon = None
+
+    def position_text(self) -> str:
+        """Position for log lines."""
+        if self.lat is None:
+            return "no position"
+        return f"{self.lat:.5f},{self.lon:.5f}"
 
 
 # ------------------------------------------------------------------ #
@@ -159,6 +191,18 @@ class OpenDroneIDParser:
         self._apply_message(frame, data[:FRAME_LEN])
         return True
 
+    @staticmethod
+    def message_types(data: bytes) -> set[int]:
+        """Types of the messages in a payload that apply() would merge."""
+        if not data or len(data) < FRAME_LEN:
+            return set()
+        if (data[0] >> 4) & 0x0F != MsgType.MESSAGE_PACK:
+            return {(data[0] >> 4) & 0x0F}
+        size = data[1] if data[1] == FRAME_LEN else FRAME_LEN
+        return {(data[off] >> 4) & 0x0F
+                for off in (3 + i * size for i in range(min(data[2], 9)))
+                if off + size <= len(data)}
+
     def parse(self, data: bytes, transport: str = "") -> list[RIDFrame]:
         """
         Decode raw OpenDroneID bytes into RIDFrame objects.
@@ -180,7 +224,7 @@ class OpenDroneIDParser:
             frames.extend(self._parse_message_pack(data, transport))
         else:
             self._apply_message(frame, data)
-            if frame.drone_id:
+            if frame.drone_id or frame.has_data():
                 frames.append(frame)
 
         return frames
@@ -223,7 +267,8 @@ class OpenDroneIDParser:
         for msg in messages:
             self._apply_message(frame, msg)
 
-        if frame.drone_id or frame.lat != 0.0:
+        # A drone that sends no ID is reported too; the server tracks it by address
+        if frame.drone_id or frame.has_data():
             return [frame]
         return []
 
@@ -302,7 +347,8 @@ class OpenDroneIDParser:
           Byte 20:     BaroAccuracy | SpeedAccuracy
           Bytes 21-22: Timestamp (uint16 LE) x0.1 s since the hour
           Byte 23:     TSAccuracy
-        Invalid markers (direction 361, speed 255 / 63, altitude -1000) map to 0.0.
+        Unknown markers (direction 361, speed 255 / 63, altitude -1000,
+        position 0,0) map to None.
         """
         status_raw = (data[1] >> 4) & 0x0F
         height_ref = (data[1] >> 2) & 0x01   # 0 = above takeoff, 1 = above ground
@@ -315,23 +361,22 @@ class OpenDroneIDParser:
             frame.status = "undeclared"
 
         heading = float(data[2]) + (180.0 if ew_dir else 0.0)
-        frame.heading = heading if heading < 360.0 else 0.0
+        frame.heading = None if heading > 360.0 else heading % 360.0
 
         raw_speed_h = data[3]
         if raw_speed_h == 255:
-            frame.speed_h = 0.0
+            frame.speed_h = None
         elif speed_mult:
             frame.speed_h = round(raw_speed_h * 0.75 + 255 * 0.25, 2)
         else:
             frame.speed_h = round(raw_speed_h * 0.25, 2)
 
         raw_speed_v = struct.unpack_from("<b", data, 4)[0]
-        frame.speed_v = 0.0 if raw_speed_v == 126 else round(raw_speed_v * 0.5, 2)
+        frame.speed_v = None if raw_speed_v == 126 else round(raw_speed_v * 0.5, 2)
 
         raw_lat = struct.unpack_from("<i", data, 5)[0]
         raw_lon = struct.unpack_from("<i", data, 9)[0]
-        frame.lat = round(raw_lat * 1e-7, 7)
-        frame.lon = round(raw_lon * 1e-7, 7)
+        frame.lat, frame.lon = self._decode_position(raw_lat, raw_lon)
 
         frame.alt_baro   = self._decode_alt(struct.unpack_from("<H", data, 13)[0])
         frame.alt_geo    = self._decode_alt(struct.unpack_from("<H", data, 15)[0])
@@ -359,8 +404,7 @@ class OpenDroneIDParser:
         """
         raw_lat = struct.unpack_from("<i", data, 2)[0]
         raw_lon = struct.unpack_from("<i", data, 6)[0]
-        frame.operator_lat = round(raw_lat * 1e-7, 7)
-        frame.operator_lon = round(raw_lon * 1e-7, 7)
+        frame.operator_lat, frame.operator_lon = self._decode_position(raw_lat, raw_lon)
 
     def _parse_operator_id(self, frame: RIDFrame, data: bytes):
         """
@@ -372,12 +416,20 @@ class OpenDroneIDParser:
         frame.operator_id = raw
 
     @staticmethod
-    def _decode_alt(raw: int) -> float:
+    def _decode_position(raw_lat: int, raw_lon: int) -> tuple[Optional[float], Optional[float]]:
+        """Degrees from x1e-7 integers. ODID sends 0,0 for "unknown"."""
+        if raw_lat == 0 and raw_lon == 0:
+            return None, None
+        if abs(raw_lat) > 900_000_000 or abs(raw_lon) > 1_800_000_000:
+            return None, None
+        return round(raw_lat * 1e-7, 7), round(raw_lon * 1e-7, 7)
+
+    @staticmethod
+    def _decode_alt(raw: int) -> Optional[float]:
         """
         Convert encoded altitude to meters (x0.5 - 1000).
-        ODID uses -1000 m (raw 0) as "unknown"; return 0.0 for that so the
-        value stays JSON-safe (NaN is not valid JSON and breaks the server).
+        ODID uses -1000 m (raw 0) as "unknown": None.
         """
         if raw == 0 or raw == 0xFFFF:
-            return 0.0
+            return None
         return round((raw / 2.0) - 1000.0, 1)

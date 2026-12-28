@@ -105,7 +105,7 @@ class Settings(BaseSettings):
     pushover_cooldown_s: int = 600               # per-drone/node re-push cooldown (escalation overrides)
     pushover_max_per_hour: int = 30              # global safety cap against floods
     # Categories that go Pushover Emergency (priority 2 — repeats until acked).
-    # CSV, e.g. "spoofed_position,gps_jamming". Overrides min_level for those.
+    # CSV, e.g. "position_mismatch,gps_jamming". Overrides min_level for those.
     pushover_emergency_categories: str = ""
     pushover_emergency_retry_s: int = 60         # Emergency repeat interval (>=30)
     pushover_emergency_expire_s: int = 1800      # Emergency stops repeating after this

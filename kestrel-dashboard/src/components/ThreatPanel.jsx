@@ -4,7 +4,7 @@
 
 import { useState } from 'react'
 import { formatDistanceToNow } from 'date-fns'
-import { useStore, selectActiveDrones, selectRfContacts, selectDarkContacts, isStale, FACTOR_LABELS, threatColor, threatBg, threatLabel, useUnits, droneAgl, fmtAgl, fmtClimb, fmtSpeed, fmtDist } from '../store/useStore'
+import { useStore, selectActiveDrones, selectRfContacts, selectDarkContacts, isStale, FACTOR_LABELS, threatColor, threatBg, threatLabel, useUnits, droneAgl, fmtAgl, fmtClimb, fmtSpeed, fmtDist, hasPosition, posAge, ridBadge } from '../store/useStore'
 
 const css = `
 .tp-wrap {
@@ -368,7 +368,7 @@ export default function ThreatPanel() {
               const score = d.threat_score
               const stale = d.last_seen && (Date.now() - new Date(d.last_seen).getTime()) > 5 * 60 * 1000
               const flags = []
-              if (!d.has_valid_rid)               flags.push({ label:'NO RID',  cls:'flag-danger' })
+              if (!d.has_valid_rid)               flags.push({ label:ridBadge(d), cls:'flag-danger' })
               if (d.mlat_mismatch_m > 250)         flags.push({ label:`Δ${fmtDist(d.mlat_mismatch_m, imperial)}`, cls:'flag-danger' })
               if ((d.spoof_confidence??0) > 0.6)  flags.push({ label:'SPOOF?',  cls:'flag-danger' })
               if ((d.speed_h??0) > 25)             flags.push({ label:'SPEED',   cls:'flag-amber' })
@@ -417,7 +417,7 @@ export default function ThreatPanel() {
                     <div className="detail-chips">
                       {drone.has_valid_rid
                         ? <span className="detail-chip" style={{color:'var(--olive)',borderColor:'var(--olive-dim)',background:'rgba(74,124,89,0.1)'}}>✓ VALID RID</span>
-                        : <span className="detail-chip" style={{color:'var(--danger)',borderColor:'var(--danger-dim)',background:'var(--danger-glow)'}}>⚠ NO RID</span>
+                        : <span className="detail-chip" style={{color:'var(--danger)',borderColor:'var(--danger-dim)',background:'var(--danger-glow)'}}>⚠ {ridBadge(drone)}</span>
                       }
                       {drone.operator_id
                         ? <span className="detail-chip" style={{color:'var(--olive)',borderColor:'var(--olive-dim)',background:'rgba(74,124,89,0.1)'}}>{drone.operator_id}</span>
@@ -440,7 +440,8 @@ export default function ThreatPanel() {
                     { label:'Climb',     val: fmtClimb(drone.speed_v, imperial) },
                     { label:'Speed',     val: fmtSpeed(drone.speed_h, imperial) },
                     { label:'Heading',   val: drone.heading   != null ? drone.heading.toFixed(0)+'°'      : '—' },
-                    { label:'Position',  val: drone.lat       != null ? `${drone.lat.toFixed(4)}, ${drone.lon.toFixed(4)}` : '—' },
+                    { label:'Position',  val: hasPosition(drone)
+                        ? `${drone.lat.toFixed(4)}, ${drone.lon.toFixed(4)}${posAge(drone) && ` · ${posAge(drone)}`}` : 'not reported' },
                     { label:'Detections',val: (drone.detection_count ?? 0).toString() },
                     { label:'Nodes',     val: (drone.detecting_nodes||[]).join(', ') || '—' },
                     { label:'Last RSSI', val: drone.last_rssi != null ? drone.last_rssi+' dBm' : '—' },
@@ -472,7 +473,7 @@ export default function ThreatPanel() {
                     <div className="mlat-card">
                       {[
                         { key:'Estimated Position', val:`${drone.mlat_lat.toFixed(5)}, ${drone.mlat_lon.toFixed(5)}` },
-                        { key:'Broadcast Position', val:`${drone.lat?.toFixed(5)}, ${drone.lon?.toFixed(5)}` },
+                        { key:'Broadcast Position', val: hasPosition(drone) ? `${drone.lat.toFixed(5)}, ${drone.lon.toFixed(5)}` : 'not reported' },
                         { key:'Position Mismatch',  val: <span style={{color: drone.mlat_mismatch_m>250?'var(--danger)':'var(--olive)'}}>{fmtDist(drone.mlat_mismatch_m, imperial)}</span> },
                         { key:'Confidence Radius',  val: `±${fmtDist(drone.mlat_radius_m, imperial)}` },
                         { key:'Node Count',         val: `${drone.mlat_node_count} nodes` },

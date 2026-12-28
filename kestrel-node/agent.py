@@ -92,7 +92,7 @@ def main():
     log.info("Waiting for GPS fix (up to 60 s)…")
     gps.wait_for_fix(timeout=60)
     if not gps.has_fix:
-        log.warning("No GPS fix yet — will use last known position or (0,0)")
+        log.warning("No GPS fix yet — position is sent as unknown until there is one")
 
     # ---- Scanner threads ----
     threads = []

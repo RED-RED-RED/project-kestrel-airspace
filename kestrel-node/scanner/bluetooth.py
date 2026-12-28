@@ -97,7 +97,8 @@ class BluetoothScanner:
 
     def status(self) -> dict:
         """Live health snapshot for the heartbeat."""
-        snap = self.health.snapshot({"adverts_per_min": "adverts", "rid_10m": "rid"})
+        snap = self.health.snapshot({"adverts_per_min": "adverts", "rid_10m": "rid",
+                                     "no_id_10m": "no_id"})
         return _flag_quiet(snap, "adverts_per_min", "no BLE adverts received in the last minute")
 
     # ── Entry point ─────────────────────────────────────────────────────────
@@ -173,7 +174,9 @@ class BluetoothScanner:
                         self.health.count("adverts")
                         body = rid_service_data(r.data)
                         if body is not None:
-                            self._handle_rid(r.address, r.rssi, body, phy=r.phy_label)
+                            # HCI sends 127 for "not available"
+                            rssi = None if r.rssi == 127 else r.rssi
+                            self._handle_rid(r.address, rssi, body, phy=r.phy_label)
                     self._log_stats()
             except (HCIError, OSError) as e:
                 if first:
@@ -213,7 +216,7 @@ class BluetoothScanner:
         self.health.count("adverts")
         body = self._extract_rid_payload(adv)
         if body is not None:
-            self._handle_rid(device.address, adv.rssi or 0, body, phy="1M")
+            self._handle_rid(device.address, adv.rssi or None, body, phy="1M")
 
     def _extract_rid_payload(self, adv) -> Optional[bytes]:
         """Raw service data body (0x0D + counter + payload) from a bleak advert."""
@@ -229,7 +232,7 @@ class BluetoothScanner:
 
     # ── Shared handling ─────────────────────────────────────────────────────
 
-    def _handle_rid(self, address: str, rssi: int, body: bytes, phy: str = "1M"):
+    def _handle_rid(self, address: str, rssi: Optional[int], body: bytes, phy: str = "1M"):
         """Merge one Remote ID service data body and publish when a snapshot is due."""
         self._rid_adverts += 1
         payload = strip_bt_rid_header(body)
@@ -244,10 +247,12 @@ class BluetoothScanner:
             return
 
         self._published += 1
-        self.health.count("rid")
+        self.health.count("rid" if frame.drone_id else "no_id")
+        agl = "?" if frame.height_agl is None else f"{frame.height_agl:.1f}m"
         log.info(
-            f"RID via BT ({phy})  id={frame.drone_id}  rssi={rssi} dBm  "
-            f"{frame.lat:.5f},{frame.lon:.5f}  agl={frame.height_agl:.1f}m"
+            f"RID via BT ({phy})  id={frame.drone_id or 'none, from ' + address}  "
+            f"rssi={rssi if rssi is not None else '?'} dBm  "
+            f"{frame.position_text()}  agl={agl}"
         )
         self.publisher.publish_detection(
             node_id=self.node_id,

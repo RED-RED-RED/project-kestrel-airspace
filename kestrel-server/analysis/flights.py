@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from analysis.agl import resolve_drone_agl
+from models.schemas import known_position
 
 
 def _epoch(t) -> float:
@@ -61,6 +62,13 @@ def sessionize(rows: list[dict], gap_s: int) -> list[list[dict]]:
     if cur:
         sessions.append(cur)
     return sessions
+
+
+def clear_unknown(row: dict) -> dict:
+    """Older rows stored unknown operator and node positions as 0,0."""
+    for lat, lon in (("operator_lat", "operator_lon"), ("node_lat", "node_lon")):
+        row[lat], row[lon] = known_position(row.get(lat), row.get(lon))
+    return row
 
 
 def _first(session, key):
@@ -113,8 +121,9 @@ def _agl(r: dict):
     """Stored AGL, or resolved now for rows recorded before agl_m existed."""
     if r.get("agl_m") is not None:
         return r["agl_m"]
-    return resolve_drone_agl(r.get("height_agl"), r.get("alt_geo"), r.get("node_alt"),
-                             r.get("height_type"))[0]
+    # Those rows also stored unknown altitudes as 0.0
+    return resolve_drone_agl(r.get("height_agl") or None, r.get("alt_geo") or None,
+                             r.get("node_alt") or None, r.get("height_type"))[0]
 
 
 def detail(session: list[dict], threat: dict | None = None) -> dict:

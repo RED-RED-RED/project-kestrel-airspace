@@ -47,6 +47,12 @@ def test_parse_keeps_only_positioned_fresh():
     assert ua["seen"] == 1.2 and ua["seen_pos"] == 14.0       # position can be older than the last message
 
 
+def test_old_position_dropped_even_if_still_heard():
+    ac = {"hex": "abc123", "lat": 41.0, "lon": -96.0, "seen": 0.4, "seen_pos": 45.0}
+    assert _scanner()._collect({"aircraft": [ac]}) == []
+    assert len(_scanner()._collect({"aircraft": [{**ac, "seen_pos": 5.0}]})) == 1
+
+
 def test_on_ground_aircraft():
     g = next(a for a in _scanner()._collect(SAMPLE) if a["icao"] == "ddeeff")
     assert g["on_ground"] is True

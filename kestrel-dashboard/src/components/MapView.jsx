@@ -4,7 +4,7 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { useStore, selectActiveDrones, selectAllNodes, selectRfContacts, selectAircraft, isStale,
          RF_SIGNAL_LABELS, RF_BAND_LABELS, useUnits, fmtAgl, aglNote, fmtSpeed, fmtDist,
-         fmtAltFt, fmtSpeedKt } from '../store/useStore'
+         fmtAltFt, fmtSpeedKt, hasPosition, isPositionOld, posAge, isUnidentified } from '../store/useStore'
 import { colors } from '../theme/colors'
 import { esc, safe } from '../escape'
 
@@ -99,6 +99,7 @@ function aircraftPopupHtml(ac, imperial = false, low = false) {
   const color = low ? colors.threatHigh : AC_COLOR
   const label = ac.callsign || ac.icao || 'aircraft'
   const agl   = ac.agl_ft == null ? '—' : '~' + fmtAltFt(Math.max(ac.agl_ft, 0), imperial)
+  const alt   = ac.alt_geom ?? ac.alt_baro
   const aglSrc = ac.agl_src === 'baro' ? ', baro' : ''
   const vs    = ac.vert_rate
   const vstxt = vs == null ? '—'
@@ -112,7 +113,12 @@ function aircraftPopupHtml(ac, imperial = false, low = false) {
         margin-bottom:4px;text-transform:uppercase;">${label}
         <span style="color:var(--text-muted);font-size:8px;font-weight:400;">CREWED · ADS-B</span></div>
       <div><span style="color:${colors.textMuted}">ICAO  </span>${ac.icao || '—'}</div>
-      <div><span style="color:${colors.textMuted}">AGL   </span>${agl}<span style="color:${colors.textMuted};font-size:9px;"> rel. to ${ac.node_id || 'node'} ground${aglSrc}</span></div>
+      <div><span style="color:${colors.textMuted}">AGL   </span>${agl}<span style="color:${colors.textMuted};font-size:9px;"> ${
+        ac.agl_ft == null && alt != null
+          ? `unknown, ${ac.node_id || 'node'} has no GPS altitude yet`
+          : `rel. to ${ac.node_id || 'node'} ground${aglSrc}`}</span></div>
+      ${ac.agl_ft == null && alt != null
+        ? `<div><span style="color:${colors.textMuted}">ALT   </span>${fmtAltFt(alt, imperial)}<span style="color:${colors.textMuted};font-size:9px;"> above sea level, approx.</span></div>` : ''}
       <div><span style="color:${colors.textMuted}">SPD   </span>${fmtSpeedKt(ac.gs, imperial)}</div>
       <div><span style="color:${colors.textMuted}">TRK   </span>${ac.track != null ? Math.round(ac.track) + '°' : '—'}</div>
       <div><span style="color:${colors.textMuted}">V/S   </span>${vstxt}</div>
@@ -251,7 +257,7 @@ function dronePopupHtml(drone, imperial = false) {
   const sc = s >= 70 ? colors.threatHigh : s >= 40 ? colors.threatMed : colors.threatLow
   const rid = drone.has_valid_rid
     ? `<span style="color:${colors.threatLow}">✓ COMPLIANT</span>`
-    : `<span style="color:${colors.threatHigh}">⚠ NO RID</span>`
+    : `<span style="color:${colors.threatHigh}">⚠ ${isUnidentified(drone) ? 'NO DRONE ID, tracked by radio address' : 'NO RID'}</span>`
   const mlat = drone.mlat_lat != null ? `
     <hr style="border-color:${colors.bgBorder};margin:5px 0"/>
     <div style="color:${colors.textMuted};font-size:9px;letter-spacing:1px;margin-bottom:3px">MLAT ESTIMATE</div>
@@ -280,7 +286,8 @@ function dronePopupHtml(drone, imperial = false) {
     <div><span style="color:${colors.textMuted}">AGL  </span>${fmtAgl(drone, imperial)}${aglNote(drone)
       ? `<span style="color:${colors.textMuted};font-size:9px;"> ${drone.agl_src === 'takeoff' ? 'above takeoff' : 'est. from node ground'}</span>` : ''}</div>
     <div><span style="color:${colors.textMuted}">SPD  </span>${fmtSpeed(drone.speed_h, imperial)}</div>
-    <div><span style="color:${colors.textMuted}">HDG  </span>${drone.heading?.toFixed(0)??'—'}°</div>
+    <div><span style="color:${colors.textMuted}">HDG  </span>${drone.heading != null ? drone.heading.toFixed(0) + '°' : '—'}</div>
+    ${posAge(drone) ? `<div><span style="color:${colors.textMuted}">POS  </span><span style="color:${colors.threatMed}">last reported ${posAge(drone)}</span></div>` : ''}
     <div><span style="color:${colors.textMuted}">OP   </span><span style="color:${colors.textPrimary}">${drone.operator_id||'—'}</span></div>
     <div style="margin-top:3px;color:${colors.textMuted}">via ${(drone.detecting_nodes||[]).join(', ')}</div>
     ${mlat}
@@ -486,7 +493,8 @@ export default function MapView() {
   useEffect(() => {
     const map = leafletRef.current
     if (!map) return
-    const live = new Set(drones.map(d => d.drone_id))
+    const placed = drones.filter(hasPosition)
+    const live = new Set(placed.map(d => d.drone_id))
 
     for (const id of Object.keys(markersRef.current)) {
       if (!live.has(id)) {
@@ -497,11 +505,10 @@ export default function MapView() {
       }
     }
 
-    for (const drone of drones) {
-      if (!drone.lat || !drone.lon) continue
+    for (const drone of placed) {
       const ll = [drone.lat, drone.lon]
       const id = drone.drone_id
-      const stale = isStale(drone, liveActiveS)
+      const stale = isStale(drone, liveActiveS) || isPositionOld(drone)
       const op = stale ? 0.4 : 1.0
 
       // Track
@@ -608,6 +615,8 @@ export default function MapView() {
               color:lc, weight:1, dashArray:'2 5', opacity:0.7
             }).addTo(map)
           }
+        } else if (mlatLineRef.current[id]) {
+          map.removeLayer(mlatLineRef.current[id]); delete mlatLineRef.current[id]
         }
       } else {
         for (const r of [mlatMarkRef, mlatCircRef, mlatLineRef]) {
@@ -725,7 +734,7 @@ export default function MapView() {
     const map = leafletRef.current
     if (!map) return
     const d = drones.find(x => x.drone_id === selectedId)
-    if (!d || d.lat == null || d.lon == null) {
+    if (!hasPosition(d)) {
       if (reticleRef.current) { map.removeLayer(reticleRef.current); reticleRef.current = null }
       return
     }
@@ -748,7 +757,7 @@ export default function MapView() {
     const map = leafletRef.current
     if (!map || !selectedId) return
     const d = dronesRef.current.find(x => x.drone_id === selectedId)
-    if (!d || d.lat == null || d.lon == null) return
+    if (!hasPosition(d)) return
     const ll = L.latLng(d.lat, d.lon)
     if (map.getBounds().pad(-0.15).contains(ll)) return   // comfortably in view already
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches

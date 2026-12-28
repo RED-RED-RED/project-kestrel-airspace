@@ -27,10 +27,15 @@ from typing import Optional
 
 from analysis.trilateration import TrilaterationEngine, NodeObservation, TrilaterationResult
 from analysis.threat_scoring import ThreatScorer, ThreatFactors
+from analysis.unidentified import ID_TYPE, is_unidentified
 from core.config import Settings
 from models.schemas import DetectionEvent
 
 log = logging.getLogger("pipeline")
+
+# A height or speed the drone stopped reporting this long ago no longer counts
+# towards its threat score.
+LOCATION_MAX_AGE_S = 30.0
 
 
 class AnalysisPipeline:
@@ -67,22 +72,23 @@ class AnalysisPipeline:
         )
         survey_complete = bool(node_row["survey_complete"]) if node_row else False
 
-        obs = NodeObservation(
-            node_id         = event.node_id,
-            node_lat        = event.node_position.lat,
-            node_lon        = event.node_position.lon,
-            node_alt        = event.node_position.alt,
-            rssi            = event.rssi or -80,
-            ts              = event.ts,
-            survey_complete = survey_complete,
-        )
-
-        mlat: Optional[TrilaterationResult] = self._trilat.update(
-            drone_id      = drone.id,
-            broadcast_lat = drone.lat,
-            broadcast_lon = drone.lon,
-            observation   = obs,
-        )
+        # Ranging needs a real signal strength and a node that knows where it is
+        mlat: Optional[TrilaterationResult] = None
+        if event.rssi is not None and event.node_position.lat is not None:
+            mlat = self._trilat.update(
+                drone_id      = drone.id,
+                broadcast_lat = drone.lat,
+                broadcast_lon = drone.lon,
+                observation   = NodeObservation(
+                    node_id         = event.node_id,
+                    node_lat        = event.node_position.lat,
+                    node_lon        = event.node_position.lon,
+                    node_alt        = event.node_position.alt or 0.0,   # not used in 2-D
+                    rssi            = event.rssi,
+                    ts              = event.ts,
+                    survey_complete = survey_complete,
+                ),
+            )
 
         # ── Step 2: Fetch current drone state from DB ──────────────────────
         drone_row = await conn.fetchrow(
@@ -92,6 +98,10 @@ class AnalysisPipeline:
             return
 
         drone_dict = dict(drone_row)
+        pos_at = drone_dict.get("pos_at")
+        if not drone.has_location and (
+                pos_at is None or event.ts - pos_at.timestamp() > LOCATION_MAX_AGE_S):
+            drone_dict.update(agl_m=None, height_agl=None, speed_h=None)
 
         # ── Step 3: Threat scoring ─────────────────────────────────────────
         threat: ThreatFactors = self._scorer.score(drone_dict, mlat)
@@ -107,7 +117,7 @@ class AnalysisPipeline:
 
         log.debug(
             f"[{drone.id}] score={threat.score:.0f} ({threat.level})"
-            + (f" mismatch={mlat.mismatch_m:.0f}m" if mlat else "")
+            + (f" mismatch={mlat.mismatch_m}m" if mlat else "")
         )
 
     # ── Persistence ────────────────────────────────────────────────────────
@@ -180,7 +190,9 @@ class AnalysisPipeline:
         broadcaster = WSBroadcaster()
 
         # Alert: score crossed into HIGH
-        if threat.score >= 70 and prev_score < 70:
+        # (the alert engine has its own alert for contacts without a drone ID)
+        unidentified = is_unidentified(drone_id)
+        if threat.score >= 70 and prev_score < 70 and not unidentified:
             top_factors = _top_factors(threat)
             await _insert_alert(conn, broadcaster, {
                 "level":    "high",
@@ -192,8 +204,8 @@ class AnalysisPipeline:
 
         # Alert: position mismatch detected via MLAT
         # (at most one per drone per alert_dedup_window_s, like the alert engine)
-        if (mlat and mlat.mismatch_m > 250 and mlat.spoof_confidence > 0.6
-                and self._mismatch_alert_due(drone_id)):
+        if (mlat and mlat.mismatch_m is not None and mlat.mismatch_m > 250 and mlat.spoof_confidence > 0.6
+                and self._mismatch_alert_due(ID_TYPE if unidentified else drone_id)):
             await _insert_alert(conn, broadcaster, {
                 "level":    "high",
                 "category": "position_mismatch",

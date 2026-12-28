@@ -86,8 +86,10 @@ class ADSBScanner:
     def _collect(self, data: dict) -> list:
         out = []
         for ac in data.get("aircraft", []):
-            seen = ac.get("seen")
-            if seen is not None and seen > self.max_age_s:
+            # Go by the position: dump1090 keeps the last one for a while when an
+            # aircraft is still heard but no longer sends where it is.
+            age = ac.get("seen_pos", ac.get("seen"))
+            if age is not None and age > self.max_age_s:
                 continue
             parsed = self._parse(ac)
             if parsed is not None:

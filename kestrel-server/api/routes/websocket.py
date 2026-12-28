@@ -130,9 +130,11 @@ async def _build_live_state() -> dict:
                    operator_lat, operator_lon, description,
                    has_valid_rid, detection_count, detecting_nodes,
                    make, model, mfr_code, id_source,
-                   EXTRACT(EPOCH FROM (NOW() - last_seen))::int AS age_s
+                   EXTRACT(EPOCH FROM (NOW() - last_seen))::int AS age_s,
+                   EXTRACT(EPOCH FROM (NOW() - pos_at))::int AS pos_age_s
             FROM drone_tracks
             WHERE last_seen > NOW() - INTERVAL '{rt.get("live_window_s")} seconds'
+              AND identified_as IS NULL
             ORDER BY last_seen DESC
         """)
 

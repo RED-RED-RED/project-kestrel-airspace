@@ -1,5 +1,5 @@
 // src/components/RightPanel.jsx
-import { useStore, selectActiveDrones, selectOpenAlerts, threatColor, threatLabel, useUnits, fmtAgl, aglNote, fmtClimb, fmtSpeed, fmtDist, selectHighAlerts } from '../store/useStore'
+import { useStore, selectActiveDrones, selectOpenAlerts, threatColor, threatLabel, useUnits, fmtAgl, aglNote, fmtClimb, fmtSpeed, fmtDist, hasPosition, posAge, isUnidentified, ridBadge, selectHighAlerts } from '../store/useStore'
 import { formatDistanceToNow } from 'date-fns'
 
 const css = `
@@ -350,7 +350,7 @@ function DroneRow({ drone, selected, onClick }) {
             }}>{score.toFixed(0)}</span>
           )}
           <span className={`dr-badge ${noRid ? 'db-alert' : 'db-ok'}`}>
-            {noRid ? 'NO RID' : 'OK'}
+            {ridBadge(drone)}
           </span>
         </div>
       </div>
@@ -374,7 +374,7 @@ function DroneDetail({ drone }) {
       <div className="detail-title">Selected Contact</div>
       <div className="contact-head">
         <span className="cid">{drone.drone_id}</span>
-        <span className={`dr-badge ${noRid ? 'db-alert' : 'db-ok'}`}>{noRid ? 'NO RID' : 'OK'}</span>
+        <span className={`dr-badge ${noRid ? 'db-alert' : 'db-ok'}`}>{ridBadge(drone)}</span>
         {drone.threat_score != null && (
           <span className="cscore" style={{ color: threatColor(drone.threat_score),
             border: `1px solid ${threatColor(drone.threat_score)}` }}>
@@ -383,6 +383,9 @@ function DroneDetail({ drone }) {
         )}
       </div>
       <div className="detail-type">{drone.ua_type || 'Unknown type'}</div>
+      {isUnidentified(drone) && (
+        <div className="detail-type" style={{color:'var(--danger)'}}>Sends no drone ID, tracked by radio address</div>
+      )}
       {drone.threat_score != null && (
         <div className="contact-threat">
           <div className="ct-head">
@@ -403,7 +406,7 @@ function DroneDetail({ drone }) {
       <div className="detail-grid">
         <div className="detail-cell">
           <div className="dc-label">Status</div>
-          <div className={`dc-val ${noRid ? 'danger' : 'green'}`}>{noRid ? '⚠ NO RID' : '✓ OK'}</div>
+          <div className={`dc-val ${noRid ? 'danger' : 'green'}`}>{noRid ? '⚠ ' : '✓ '}{ridBadge(drone)}</div>
         </div>
         <div className="detail-cell">
           <div className="dc-label">Height AGL</div>
@@ -428,6 +431,13 @@ function DroneDetail({ drone }) {
           <div className="dc-label">RSSI</div>
           <div className="dc-val ice">{drone.last_rssi != null ? drone.last_rssi+' dBm' : '—'}</div>
         </div>
+      </div>
+      <div className="detail-row">
+        <span className="detail-row-label">Position</span>
+        <span className="detail-row-val" style={{color: posAge(drone) || !hasPosition(drone) ? 'var(--threat-med)' : undefined}}>
+          {hasPosition(drone) ? `${drone.lat.toFixed(5)}, ${drone.lon.toFixed(5)}` : 'not reported'}
+          {posAge(drone) && ` · ${posAge(drone)}`}
+        </span>
       </div>
       <div className="detail-row">
         <span className="detail-row-label">Operator</span>

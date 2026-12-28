@@ -339,11 +339,10 @@ class TestThreatScorer:
         assert result.no_operator_id == 1.0
         assert result.score >= 30
 
-    def test_null_island_coordinates_flagged(self):
+    def test_missing_position_is_not_a_mismatch(self):
         scorer = self._scorer()
-        d = drone_dict(lat=0.0, lon=0.0, operator_id="OP-US-12345")
-        result = scorer.score(d, mlat_result=None)
-        assert result.position_mismatch > 0.5
+        d = drone_dict(lat=None, lon=None, operator_id="OP-US-12345")
+        assert scorer.score(d, mlat_result=None).position_mismatch == 0.0
 
     def test_high_altitude_no_rid_scores_medium(self):
         scorer = self._scorer()

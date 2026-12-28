@@ -126,6 +126,7 @@ Payloads are compact JSON. A detection:
 
 ```json
 {
+  "v": 2,
   "node_id": "KN-01",
   "transport": "wifi_nan",
   "rssi": -68,
@@ -136,17 +137,25 @@ Payloads are compact JSON. A detection:
     "id_type": "serial_number",
     "ua_type": "helicopter_or_mr",
     "status": "airborne",
-    "lat": 41.5480, "lon": -96.1190,
+    "lat": 41.5480, "lon": -96.1190, "location_age_s": null,
     "alt_baro": 380.0, "alt_geo": 352.5,
     "height_agl": 34.0, "height_type": "takeoff",
     "speed_h": 8.2, "speed_v": 0.5, "heading": 127.0,
     "operator_id": "FIN87astrdge12k8",
     "operator_lat": 41.5441, "operator_lon": -96.1248,
-    "description": ""
+    "description": null
   },
-  "ts": 1742000000.123
+  "ts": 1742000000.123,
+  "queued_s": 0.004
 }
 ```
+
+`id` is `""` when the drone sends no ID; the server then tracks it by `src_addr`.
+From `v` 2 on, `null` means unknown (never sent, or sent as the Remote ID
+"unknown" marker) and `0` is a real reading. That includes `rssi`, and
+`node_position` until the node's first GPS fix. `location_age_s` is how old the
+drone's position already was when it came from an earlier Bluetooth packet, and
+`queued_s` is how long the message waited on the node before it was sent.
 
 `node_position.alt` and `alt_geo` are heights above the WGS-84 ellipsoid; the
 server subtracts them to estimate height above ground. `height_type` says

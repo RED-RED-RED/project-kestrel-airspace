@@ -23,11 +23,6 @@ from typing import Optional
 FT_PER_M = 3.28084
 
 
-def _valid(v) -> bool:
-    # ODID "unknown" decodes to 0.0 on the node, so 0.0 is treated as absent.
-    return v is not None and v != 0.0
-
-
 def resolve_drone_agl(
     height_agl: Optional[float],
     alt_geo: Optional[float],
@@ -48,10 +43,11 @@ def resolve_drone_agl(
 
     The drone's own height (either reference) beats the estimate: it's measured
     on board and doesn't assume the terrain under the drone matches the node's.
+    None is unknown; 0.0 is a measurement (a drone on the ground).
     """
-    if _valid(height_agl):
+    if height_agl is not None:
         return round(float(height_agl), 1), ("takeoff" if height_type == "takeoff" else "rid")
-    if _valid(alt_geo) and _valid(ground_alt_m):
+    if alt_geo is not None and ground_alt_m is not None:
         return round(max(float(alt_geo) - float(ground_alt_m), 0.0), 1), "est"
     return None, None
 
@@ -66,9 +62,12 @@ def resolve_aircraft_agl_ft(
 
       "geo"  -> GNSS altitude (same datum as the node; preferred).
       "baro" -> pressure altitude (uncorrected for local pressure; rougher).
-    Ground is taken as 0 when the node has no altitude yet.
+      (None, None) -> no altitude, or the node doesn't know its own yet. Taking
+                the ground as 0 would hide low aircraft at any elevated site.
     """
-    ground_ft = (ground_alt_m or 0.0) * FT_PER_M
+    if ground_alt_m is None:
+        return None, None
+    ground_ft = ground_alt_m * FT_PER_M
     if alt_geom_ft is not None:
         return round(float(alt_geom_ft) - ground_ft), "geo"
     if alt_baro_ft is not None:

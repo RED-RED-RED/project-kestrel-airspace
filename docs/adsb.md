@@ -168,7 +168,9 @@ Every altitude in the dashboard is height above ground (AGL).
   geodetic altitude minus the detecting node's ground, shown with `~`.
 
 The node's ground elevation comes from its GPS survey, so a node that hasn't
-got a fix yet can't produce estimates (the field shows `—`).
+got a fix yet can't produce estimates (the field shows `—`, and aircraft show
+their altitude above sea level instead) or low-aircraft alerts. Aircraft whose
+last reported position is more than 30 s old don't raise one either.
 
 ## Advisory thresholds
 

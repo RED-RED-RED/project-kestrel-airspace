@@ -165,7 +165,7 @@ class TestAlertEngineRules:
         assert not any(a["category"] == "operator_spoof" for a in emitted)
 
     @pytest.mark.asyncio
-    async def test_operator_null_island_triggers(self, settings):
+    async def test_operator_position_unknown_is_not_spoofing(self, settings):
         engine = self._get_engine(settings)
         pool, _ = build_mock_pool()
         event = make_event(operator_lat=0.0, operator_lon=0.0)
@@ -174,7 +174,7 @@ class TestAlertEngineRules:
         with self._patch_pool(pool), patch("mqtt.ws_broadcaster._manager") as m:
             m.count = 0
             await engine.evaluate(event)
-        assert any(a["category"] == "operator_spoof" for a in emitted)
+        assert not any(a["category"] == "operator_spoof" for a in emitted)
 
     @pytest.mark.asyncio
     async def test_no_operator_no_spoof(self, settings):
@@ -239,22 +239,41 @@ class TestAlertEngineRules:
 
         assert any(a["category"] == "altitude" for a in emitted)
 
-    @pytest.mark.asyncio
-    async def test_null_island_spoof_detection(self, settings):
-        """Drone at (0,0) while airborne → spoofed_position alert."""
+    async def _no_position_alerts(self, settings, steps):
+        """Alerts after feeding (seconds, event fields) steps to one engine."""
         engine = self._get_engine(settings)
         pool, _ = build_mock_pool()
-        event = make_event(lat=0.0, lon=0.0, height_agl=50.0, operator_id="OP-US-12345")
-
         emitted = []
-        async def fake_emit(alert): emitted.append(alert)
-        engine._emit = fake_emit
-
+        engine._emit = lambda a: emitted.append(a) or asyncio.sleep(0)
+        t0 = time.time()
         with self._patch_pool(pool), patch("mqtt.ws_broadcaster._manager") as m:
             m.count = 0
-            await engine.evaluate(event)
+            for t, fields in steps:
+                event = make_event(**{"lat": 0.0, "lon": 0.0, "height_agl": 50.0, **fields})
+                event.ts = t0 + t
+                await engine.evaluate(event)
+        assert not any("spoof" in a["category"] for a in emitted)
+        return [a for a in emitted if a["category"] == "no_position"]
 
-        assert any(a["category"] == "spoofed_position" for a in emitted)
+    @pytest.mark.asyncio
+    async def test_airborne_without_position_flagged_after_30s(self, settings):
+        assert await self._no_position_alerts(settings, [(0, {}), (15, {}), (29, {})]) == []
+        alerts = await self._no_position_alerts(settings, [(0, {}), (15, {}), (31, {})])
+        assert [a["level"] for a in alerts] == ["low"]
+        assert "31 s" in alerts[0]["description"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("middle", [
+        {"lat": 42.36, "lon": -71.06},      # got a position
+        {"height_agl": 2.0},                # landed
+    ])
+    async def test_no_position_count_restarts(self, settings, middle):
+        steps = [(0, {}), (15, middle), (31, {}), (40, {})]
+        assert await self._no_position_alerts(settings, steps) == []
+
+    @pytest.mark.asyncio
+    async def test_no_position_count_restarts_after_a_gap(self, settings):
+        assert await self._no_position_alerts(settings, [(0, {}), (600, {})]) == []
 
     @pytest.mark.asyncio
     async def test_alert_deduplication(self, settings):

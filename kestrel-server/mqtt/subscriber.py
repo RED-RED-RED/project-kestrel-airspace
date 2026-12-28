@@ -30,6 +30,7 @@ from core.radio_watch import radio_watch
 from core import runtime_settings as rt
 from analysis.agl import resolve_drone_agl, resolve_aircraft_agl_ft
 from analysis import rid_identity
+from analysis.unidentified import ID_TYPE as UNIDENTIFIED, Identifier, is_unidentified
 from mqtt.alert_engine import AlertEngine
 from mqtt.ws_broadcaster import WSBroadcaster
 from mqtt.notifier import notifier
@@ -95,6 +96,7 @@ class MQTTSubscriber:
         self.pipeline = AnalysisPipeline(settings)
         # Track detection timestamps for rate calculation
         self._detection_times: list[float] = []
+        self._identifier = Identifier()
 
     async def run(self):
         """Main async MQTT loop — reconnects automatically on disconnect."""
@@ -180,6 +182,9 @@ class MQTTSubscriber:
             log.warning(f"Detection validation error: {e}")
             return
 
+        if not self._identifier.resolve(event):
+            return                              # no drone ID, and not confirmed yet
+
         # Resolve height above ground once, so storage, alerts, scoring and the
         # live feed all use the same number.
         event.drone.agl_m, event.drone.agl_src = resolve_drone_agl(
@@ -244,6 +249,12 @@ class MQTTSubscriber:
                 else:
                     await self._upsert_track(conn, event)
 
+                was = self._identifier.now_identified(event)
+                if was:
+                    await conn.execute(
+                        "UPDATE drone_tracks SET identified_as = $2 WHERE drone_id = $1",
+                        was, event.drone.id)
+
         # 3. Run alert engine (outside transaction — non-critical)
         await self.alert_engine.evaluate(event, prev_seen=prev_seen,
                                          late_s=late_s if late else None)
@@ -265,11 +276,17 @@ class MQTTSubscriber:
         await self.broadcaster.broadcast_detection(event)
 
     async def _upsert_track(self, conn, event: DetectionEvent):
-        """Make this detection the drone's current state."""
+        """
+        Make this detection the drone's current state. Whatever it doesn't
+        report keeps its last known value: position with its own time (pos_at),
+        and height, speed and heading only until the next Location message.
+        """
+        d = event.drone
+        pos_ts = None if d.lat is None else event.ts - max(d.location_age_s or 0.0, 0.0)
         has_valid_rid = bool(
             event.drone.operator_id
             and event.drone.operator_id.strip()
-            and event.drone.id
+            and not is_unidentified(event.drone.id)
         )
         # Decode make/model from the CTA-2063-A serial (offline, cheap).
         ident = rid_identity.enrich(event.drone.id_type, event.drone.id)
@@ -283,7 +300,7 @@ class MQTTSubscriber:
                 operator_lat, operator_lon, description,
                 has_valid_rid, detection_count, detecting_nodes,
                 make, model, mfr_code, id_source,
-                agl_m, agl_src, height_type
+                agl_m, agl_src, height_type, pos_at
             ) VALUES (
                 $1, to_timestamp($2), to_timestamp($2),
                 $3, $4, $5,
@@ -293,29 +310,35 @@ class MQTTSubscriber:
                 $18, $19, $20,
                 $21, 1, ARRAY[$3],
                 $22, $23, $24, $25,
-                $26, $27, $28
+                $26, $27, $28, to_timestamp($30)
             )
             ON CONFLICT (drone_id) DO UPDATE SET
                 last_seen       = to_timestamp($2),
                 last_node_id    = $3,
                 last_transport  = $4,
                 last_rssi       = $5,
-                lat             = $6,
-                lon             = $7,
-                alt_baro        = $8,
-                alt_geo         = $9,
-                height_agl      = $10,
-                speed_h         = $11,
-                speed_v         = $12,
-                heading         = $13,
-                status          = $14,
+                -- A stored position without pos_at is from before it existed:
+                -- its age is unknown, so it isn't kept
+                lat             = COALESCE($6, CASE WHEN drone_tracks.pos_at IS NOT NULL
+                                                    THEN drone_tracks.lat END),
+                lon             = COALESCE($7, CASE WHEN drone_tracks.pos_at IS NOT NULL
+                                                    THEN drone_tracks.lon END),
+                pos_at          = COALESCE(to_timestamp($30), drone_tracks.pos_at),
+                alt_baro        = CASE WHEN $29 THEN $8  ELSE drone_tracks.alt_baro END,
+                alt_geo         = CASE WHEN $29 THEN $9  ELSE drone_tracks.alt_geo END,
+                height_agl      = CASE WHEN $29 THEN $10 ELSE drone_tracks.height_agl END,
+                speed_h         = CASE WHEN $29 THEN $11 ELSE drone_tracks.speed_h END,
+                speed_v         = CASE WHEN $29 THEN $12 ELSE drone_tracks.speed_v END,
+                heading         = CASE WHEN $29 THEN $13 ELSE drone_tracks.heading END,
+                status          = CASE WHEN $29 THEN $14 ELSE drone_tracks.status END,
                 id_type         = $15,
-                ua_type         = $16,
+                ua_type         = COALESCE($16, drone_tracks.ua_type),
                 operator_id     = COALESCE($17, drone_tracks.operator_id),
                 operator_lat    = COALESCE($18, drone_tracks.operator_lat),
                 operator_lon    = COALESCE($19, drone_tracks.operator_lon),
                 description     = COALESCE($20, drone_tracks.description),
-                has_valid_rid   = $21,
+                has_valid_rid   = $21 OR ($31 AND COALESCE(drone_tracks.operator_id, '') <> ''),
+                identified_as   = NULL,
                 detection_count = drone_tracks.detection_count + 1,
                 detecting_nodes = (
                     SELECT ARRAY(
@@ -328,9 +351,9 @@ class MQTTSubscriber:
                 model     = COALESCE($23, drone_tracks.model),
                 mfr_code  = COALESCE($24, drone_tracks.mfr_code),
                 id_source = $25,
-                agl_m       = $26,
-                agl_src     = $27,
-                height_type = $28
+                agl_m       = CASE WHEN $29 THEN $26 ELSE drone_tracks.agl_m END,
+                agl_src     = CASE WHEN $29 THEN $27 ELSE drone_tracks.agl_src END,
+                height_type = CASE WHEN $29 THEN $28 ELSE drone_tracks.height_type END
         """,
             event.drone.id, event.ts,
             event.node_id, event.transport, event.rssi,
@@ -344,6 +367,7 @@ class MQTTSubscriber:
             has_valid_rid,
             ident["make"], ident["model"], ident["mfr_code"], ident["id_source"],
             event.drone.agl_m, event.drone.agl_src, event.drone.height_type,
+            d.has_location, pos_ts, not is_unidentified(d.id),
         )
 
     async def _count_older_detection(self, conn, event: DetectionEvent):
@@ -384,9 +408,10 @@ class MQTTSubscriber:
                 ON CONFLICT (node_id) DO UPDATE SET
                     status          = 'online',
                     last_seen       = to_timestamp($2),
-                    lat             = $3,
-                    lon             = $4,
-                    alt             = $5,
+                    -- No position yet (just restarted): keep the last known one
+                    lat             = COALESCE($3, nodes.lat),
+                    lon             = COALESCE($4, nodes.lon),
+                    alt             = COALESCE($5, nodes.alt),
                     gps_fix         = $6,
                     satellites      = $7,
                     cpu_pct         = $8,
@@ -410,9 +435,9 @@ class MQTTSubscriber:
                    OR nodes.last_seen > NOW() + INTERVAL '5 seconds'
             """,
                 hb.node_id, hb.ts,
-                hb.gps.get("lat", 0.0),
-                hb.gps.get("lon", 0.0),
-                hb.gps.get("alt", 0.0),
+                hb.gps.get("lat"),
+                hb.gps.get("lon"),
+                hb.gps.get("alt"),
                 hb.gps.get("fix", False),
                 hb.gps.get("sats", 0),
                 hb.system.get("cpu_pct"),
@@ -665,20 +690,33 @@ class MQTTSubscriber:
         One node can't position the emitter, so proximity to the node is the
         honest test: if a compliant drone is right here, this link is probably
         it; if nothing is broadcasting RID nearby, the link is dark.
+
+        When the distance can't be worked out (the drone or the node has no
+        current position), a drone this node itself hears counts as nearby.
+        Unidentified contacts don't count: they send Remote ID, but not an ID.
         """
         window = getattr(self.settings, "rf_correlation_window_s", 20)
         radius = getattr(self.settings, "rf_correlation_radius_m", 750.0)
         rows = await conn.fetch(
-            """SELECT drone_id, lat, lon FROM drone_tracks
+            """SELECT drone_id, last_node_id,
+                      CASE WHEN pos_at > to_timestamp($2) - ($1 || ' seconds')::interval
+                           THEN lat END AS lat,
+                      lon
+               FROM drone_tracks
                WHERE last_seen > to_timestamp($2) - ($1 || ' seconds')::interval
-                 AND lat IS NOT NULL AND lon IS NOT NULL""",
-            str(window), event.ts,
+                 AND id_type IS DISTINCT FROM $3""",
+            str(window), event.ts, UNIDENTIFIED,
         )
         nlat, nlon = event.node_position.lat, event.node_position.lon
         best = None
         best_d = radius
         for r in rows:
-            d = _haversine_m(nlat, nlon, r["lat"], r["lon"])
+            if nlat is not None and r["lat"] is not None:
+                d = _haversine_m(nlat, nlon, r["lat"], r["lon"])
+            elif r.get("last_node_id") == event.node_id:
+                d = radius
+            else:
+                continue
             if d <= best_d:
                 best_d = d
                 best = r["drone_id"]
