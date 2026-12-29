@@ -85,29 +85,26 @@ def _last(session, key):
     return None
 
 
-def summarize(session: list[dict], threat: dict | None = None) -> dict:
-    """One flight -> a summary dict (no full path). threat is the drone_tracks
-    row for this drone_id, if any."""
-    drone_id = session[0]["drone_id"]
-    start = session[0]["t"]
-    end = session[-1]["t"]
-    nodes = sorted({r["node_id"] for r in session if r.get("node_id")})
-    op_lat = _last(session, "operator_lat")
-    op_lon = _last(session, "operator_lon")
+def summary(d: dict, threat: dict | None = None) -> dict:
+    """The flight list entry for one flight. d has drone_id, start, end,
+    point_count, nodes, ua_type, operator_id, description, has_operator_loc;
+    threat is the drone_tracks row for this drone_id, if any."""
+    start, end = d["start"], d["end"]
+    nodes = sorted(d.get("nodes") or [])
     threat = threat or {}
     return {
-        "flight_id":   flight_id_for(drone_id, start),
-        "drone_id":    drone_id,
-        "ua_type":     _last(session, "ua_type"),
-        "operator_id": _last(session, "operator_id"),
-        "description": _last(session, "description"),
+        "flight_id":   flight_id_for(d["drone_id"], start),
+        "drone_id":    d["drone_id"],
+        "ua_type":     d.get("ua_type"),
+        "operator_id": d.get("operator_id"),
+        "description": d.get("description"),
         "start":       start.isoformat() if isinstance(start, datetime) else start,
         "end":         end.isoformat() if isinstance(end, datetime) else end,
         "duration_s":  int(_epoch(end) - _epoch(start)),
-        "point_count": len(session),
+        "point_count": d["point_count"],
         "detecting_nodes": nodes,
         "node_count":  len(nodes),
-        "has_operator_loc": op_lat is not None and op_lon is not None,
+        "has_operator_loc": bool(d.get("has_operator_loc")),
         "has_valid_rid":   threat.get("has_valid_rid"),
         "threat_score":    threat.get("threat_score"),
         "threat_level":    threat.get("threat_level"),
@@ -115,6 +112,22 @@ def summarize(session: list[dict], threat: dict | None = None) -> dict:
         "model":           threat.get("model"),
         "id_source":       threat.get("id_source"),
     }
+
+
+def summarize(session: list[dict], threat: dict | None = None) -> dict:
+    """summary() from a flight's detection rows."""
+    return summary({
+        "drone_id":    session[0]["drone_id"],
+        "start":       session[0]["t"],
+        "end":         session[-1]["t"],
+        "point_count": len(session),
+        "nodes":       {r["node_id"] for r in session if r.get("node_id")},
+        "ua_type":     _last(session, "ua_type"),
+        "operator_id": _last(session, "operator_id"),
+        "description": _last(session, "description"),
+        "has_operator_loc": (_last(session, "operator_lat") is not None
+                             and _last(session, "operator_lon") is not None),
+    }, threat)
 
 
 def _agl(r: dict):

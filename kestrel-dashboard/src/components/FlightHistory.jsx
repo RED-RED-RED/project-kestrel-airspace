@@ -2,15 +2,17 @@
 // Historical flights: detections grouped into sorties. Pick a flight to see its
 // path, operator, detecting nodes, altitude/speed profile, and a time-scrub
 // replay; export as GPX/KML/CSV. No-RID / RF-only contacts listed separately.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { apiFetch, apiDownload } from '../auth'
 import { esc } from '../escape'
 import { colors } from '../theme/colors'
-import { useUnits, fmtAlt, fmtSpeed, RF_SIGNAL_LABELS } from '../store/useStore'
+import { useStore, useUnits, fmtAlt, fmtSpeed, RF_SIGNAL_LABELS } from '../store/useStore'
 
-const RANGES = ['6h', '24h', '7d', '30d']
+const RANGES = [['6h', '6h'], ['24h', '24h'], ['7d', '7d'], ['30d', '30d'], ['90d', '90d'],
+                ['1y', '1y'], ['all', 'All'], ['custom', 'Dates']]
+const PAGE = 100
 const THREATS = [['all', 'Any threat'], ['40', 'Med+'], ['70', 'High']]
 const COMPLIANCE = [['all', 'All'], ['yes', 'Valid RID'], ['no', 'Invalid RID']]
 
@@ -21,6 +23,62 @@ function fmtDur(s) {
   return m ? `${m}m ${sec}s` : `${sec}s`
 }
 function fmtTime(iso) { try { return new Date(iso).toLocaleString() } catch { return iso } }
+function fmtDay(iso) { return new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) }
+// Time of day if it was today, otherwise the date
+function fmtShort(iso) {
+  const d = new Date(iso)
+  return d.toDateString() === new Date().toDateString()
+    ? d.toLocaleTimeString() : d.toLocaleDateString(undefined, { year: '2-digit', month: 'numeric', day: 'numeric' })
+}
+function fmtBytes(b) {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let i = 0
+  while (b >= 1000 && i < units.length - 1) { b /= 1000; i++ }
+  return `${b < 10 && i > 0 ? b.toFixed(1) : Math.round(b)} ${units[i]}`
+}
+
+// The range part of the query, or null while the dates can't be used. Dates
+// are whole days in the browser's time zone, end day included.
+function rangeQuery(range, from, to) {
+  if (range !== 'custom') return { range }
+  const start = from && new Date(`${from}T00:00`)
+  const end = to && new Date(`${to}T00:00`)
+  if (end) end.setDate(end.getDate() + 1)
+  if ((!start && !end) || (start && end && start >= end)) return null
+  return { ...(start && { start: start.toISOString() }), ...(end && { end: end.toISOString() }) }
+}
+
+// ── a list the server sends in pages, newest first ───────────────────────────
+// query is a string (a new one starts over) or null for no list.
+const EMPTY = { items: [], next: null, searchedTo: null, busy: false, err: '' }
+function usePages(path, query, field, id) {
+  const [st, setSt] = useState(EMPTY)
+  const current = useRef(null)
+  const load = useCallback((cursor) => {
+    const job = current.current = {}          // only the latest request may answer
+    setSt(s => cursor ? { ...s, busy: true, err: '' } : { ...EMPTY, busy: true })
+    const q = new URLSearchParams(query)
+    q.set('limit', PAGE)
+    if (cursor) q.set('cursor', cursor)
+    apiFetch(`${path}?${q}`)
+      .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() })
+      .then(j => {
+        if (current.current !== job) return
+        setSt(s => {
+          const have = new Set(s.items.map(x => x[id]))
+          return { items: [...s.items, ...(j[field] || []).filter(x => !have.has(x[id]))],
+                   next: j.next || null, searchedTo: j.searched_to || null, busy: false, err: '' }
+        })
+      })
+      .catch(e => { if (current.current === job) setSt(s => ({ ...s, busy: false, err: `Couldn't load: ${e.message}` })) })
+  }, [path, query, field, id])
+  useEffect(() => {
+    if (query == null) setSt(EMPTY); else load(null)
+    return () => { current.current = null }
+  }, [query, load])
+  return { ...st, more: () => load(st.next), retry: () => load(st.items.length ? st.next : null) }
+}
+
 function ago(iso) { return (Date.now() - new Date(iso).getTime()) / 1000 }
 
 // ── tiny single-series SVG profile ───────────────────────────────────────────
@@ -56,13 +114,16 @@ export default function FlightHistory() {
   const [node, setNode]           = useState('')
   const [minThreat, setMinThreat] = useState('all')
   const [q, setQ]                 = useState('')
-  const [flights, setFlights]     = useState([])
-  const [rf, setRf]               = useState([])
+  const [search, setSearch]       = useState('')      // q, once typing pauses
+  const [from, setFrom]           = useState('')
+  const [to, setTo]               = useState('')
+  const [storage, setStorage]     = useState(null)
   const [selId, setSelId]         = useState(null)
   const [detail, setDetail]       = useState(null)
   const [idx, setIdx]             = useState(0)
   const [playing, setPlaying]     = useState(false)
   const [exportErr, setExportErr] = useState('')
+  const [detailErr, setDetailErr] = useState('')
 
   const mapRef = useRef(null)
   const leaflet = useRef(null)
@@ -72,23 +133,38 @@ export default function FlightHistory() {
 
   // ── fetch list + rf history ────────────────────────────────────────────────
   useEffect(() => {
+    const t = setTimeout(() => setSearch(q.trim()), 350)
+    return () => clearTimeout(t)
+  }, [q])
+
+  const when = rangeQuery(range, from, to)
+  const flightQuery = when && new URLSearchParams({
+    ...when, compliant, ...(node && { node }), ...(minThreat !== 'all' && { min_threat: minThreat }),
+    ...(search && { q: search }),
+  }).toString()
+  const rfQuery = when && new URLSearchParams({ ...when, dark_only: 'true' }).toString()
+  const list = usePages('/api/flights', flightQuery, 'flights', 'flight_id')
+  const rfList = usePages('/api/flights/rf-contacts', rfQuery, 'contacts', 'contact_id')
+  const flights = list.items
+  const rf = rfList.items
+
+  useEffect(() => {
     let alive = true
-    const q = new URLSearchParams({ range, compliant })
-    if (node) q.set('node', node)
-    if (minThreat !== 'all') q.set('min_threat', minThreat)
-    apiFetch(`/api/flights?${q}`).then(r => r.json()).then(j => { if (alive) setFlights(j.flights || []) }).catch(() => {})
-    apiFetch(`/api/flights/rf-contacts?range=${range}&dark_only=true`).then(r => r.json())
-      .then(j => { if (alive) setRf(j.contacts || []) }).catch(() => {})
+    apiFetch('/api/flights/storage').then(r => (r.ok ? r.json() : null))
+      .then(j => { if (alive) setStorage(j) }).catch(() => {})
     return () => { alive = false }
-  }, [range, compliant, node, minThreat])
+  }, [])
 
   // ── fetch detail ─────────────────────────────────────────────────────────
   useEffect(() => {
+    setDetailErr('')
     if (!selId) { setDetail(null); return }
     let alive = true
     setPlaying(false)
-    apiFetch(`/api/flights/${encodeURIComponent(selId)}`).then(r => r.json())
-      .then(j => { if (alive) { setDetail(j); setIdx((j.path?.length || 1) - 1) } }).catch(() => {})
+    apiFetch(`/api/flights/${encodeURIComponent(selId)}`)
+      .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() })
+      .then(j => { if (alive) { setDetail(j); setIdx((j.path?.length || 1) - 1) } })
+      .catch(e => { if (alive) { setDetail(null); setDetailErr(`Couldn't open that flight: ${e.message}`) } })
     return () => { alive = false }
   }, [selId])
 
@@ -98,12 +174,14 @@ export default function FlightHistory() {
     setExportErr('')
   }
 
-  // nodes present across flights (for the filter dropdown)
+  // every known node, plus any that only old flights mention (filter dropdown)
+  const nodes = useStore(s => s.nodes)
   const nodeOptions = useMemo(() => {
-    const s = new Set()
+    const s = new Set(Object.keys(nodes))
+    if (node) s.add(node)
     flights.forEach(f => (f.detecting_nodes || []).forEach(n => s.add(n)))
     return [...s].sort()
-  }, [flights])
+  }, [flights, nodes, node])
 
   // ── init map once ──────────────────────────────────────────────────────────
   useEffect(() => {
@@ -173,14 +251,7 @@ export default function FlightHistory() {
     return () => clearInterval(playTimer.current)
   }, [playing, detail])
 
-  // Client-side make/model/serial search over the loaded flights.
-  const shown = useMemo(() => {
-    const needle = q.trim().toLowerCase()
-    if (!needle) return flights
-    return flights.filter(f =>
-      [f.make, f.model, f.drone_id].filter(Boolean).join(' ').toLowerCase().includes(needle))
-  }, [flights, q])
-  const recentCount = shown.filter(f => ago(f.end) < 3600).length
+  const recentCount = flights.filter(f => ago(f.end) < 3600).length
   const cur = detail?.path?.[idx]
 
   return (
@@ -191,8 +262,15 @@ export default function FlightHistory() {
       <div className="fh-side">
         <div className="fh-filters">
           <div className="fh-frow">
-            {RANGES.map(r => <button key={r} className={`fh-chip ${range === r ? 'on' : ''}`} onClick={() => setRange(r)}>{r}</button>)}
+            {RANGES.map(([v, l]) => <button key={v} className={`fh-chip ${range === v ? 'on' : ''}`} onClick={() => setRange(v)}>{l}</button>)}
           </div>
+          {range === 'custom' && (
+            <div className="fh-frow">
+              <input className="fh-sel" type="date" aria-label="From" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} />
+              <span className="fh-to">to</span>
+              <input className="fh-sel" type="date" aria-label="To" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} />
+            </div>
+          )}
           <div className="fh-frow">
             {COMPLIANCE.map(([v, l]) => <button key={v} className={`fh-chip ${compliant === v ? 'on' : ''}`} onClick={() => setCompliant(v)}>{l}</button>)}
           </div>
@@ -211,10 +289,12 @@ export default function FlightHistory() {
           </div>
         </div>
 
-        <div className="fh-listhead">Flights ({shown.length}{q.trim() && flights.length !== shown.length ? ` of ${flights.length}` : ''}){recentCount > 0 && <span className="fh-recent"> · {recentCount} ended &lt;1h</span>}</div>
+        <div className="fh-listhead">Flights ({flights.length}{list.next ? '+' : ''}){recentCount > 0 && <span className="fh-recent"> · {recentCount} ended &lt;1h</span>}</div>
         <div className="fh-list">
-          {shown.length === 0 && <div className="fh-empty">{flights.length === 0 ? 'No flights in range.' : 'No flights match your search.'}</div>}
-          {shown.map(f => (
+          {!when && <div className="fh-empty">{from && to ? 'The start date is after the end date.' : 'Pick a start date, an end date, or both.'}</div>}
+          {when && !flights.length && !list.busy && !list.err && !list.next &&
+            <div className="fh-empty">{search ? 'No flights match your search.' : 'No flights in range.'}</div>}
+          {flights.map(f => (
             <div key={f.flight_id} className={`fh-item ${selId === f.flight_id ? 'sel' : ''}`} onClick={() => setSelId(f.flight_id)}>
               <div className="fh-item-top">
                 <span className="fh-item-id">{f.drone_id}</span>
@@ -229,20 +309,32 @@ export default function FlightHistory() {
               </div>
             </div>
           ))}
+          <PageEnd list={list} />
         </div>
 
-        <div className="fh-listhead">No-RID / RF-only ({rf.length})</div>
+        <div className="fh-listhead">No-RID / RF-only ({rf.length}{rfList.next ? '+' : ''})</div>
         <div className="fh-rf">
-          {rf.length === 0 && <div className="fh-empty">None in range.</div>}
+          {when && !rf.length && !rfList.busy && !rfList.err && <div className="fh-empty">None in range.</div>}
           {rf.map(c => (
             <div key={c.contact_id} className="fh-rf-item" onClick={() => c.est_lat && leaflet.current?.setView([c.est_lat, c.est_lon], 15)}>
               <span className="fh-rf-sig">{RF_SIGNAL_LABELS[c.signal_type] || c.signal_type}</span>
               <span className="fh-rf-band">{c.band}</span>
               <span className="fh-rf-rssi">{c.best_rssi != null ? Math.round(c.best_rssi) + 'dBm' : '—'}</span>
-              <span className="fh-rf-time">{fmtTime(c.last_seen).split(',')[1] || ''}</span>
+              <span className="fh-rf-time" title={fmtTime(c.last_seen)}>{fmtShort(c.last_seen)}</span>
             </div>
           ))}
+          <PageEnd list={rfList} />
         </div>
+        {storage?.oldest && (
+          <div className="fh-storage">
+            <div>History uses {fmtBytes(storage.bytes)}, back to {fmtDay(storage.oldest)}</div>
+            <div>
+              {[storage.bytes_per_day && `About ${fmtBytes(storage.bytes_per_day)} a day`,
+                storage.disk_free_bytes != null && `${fmtBytes(storage.disk_free_bytes)} free on the server`].filter(Boolean).join(' · ')}
+            </div>
+            {storage.deleted_after && <div className="fh-invalid">The database deletes history older than {storage.deleted_after}.</div>}
+          </div>
+        )}
       </div>
 
       {/* ── right: map + replay + profile + export ── */}
@@ -288,8 +380,21 @@ export default function FlightHistory() {
             </div>
           </div>
         )}
-        {!detail && <div className="fh-pick">Select a flight to see its path, replay and profile.</div>}
+        {!detail && <div className="fh-pick">{detailErr || 'Select a flight to see its path, replay and profile.'}</div>}
       </div>
+    </div>
+  )
+}
+
+// Foot of a paged list: loading, failed, or a button for the next page.
+function PageEnd({ list }) {
+  if (list.busy) return <div className="fh-empty">Loading…</div>
+  if (list.err) return <div className="fh-empty">{list.err} <button className="fh-chip" onClick={list.retry}>Try again</button></div>
+  if (!list.next) return null
+  return (
+    <div className="fh-empty">
+      <button className="fh-chip" onClick={list.more}>Load older</button>
+      {list.searchedTo && <span className="fh-searched">Searched back to {fmtDay(list.searchedTo)}</span>}
     </div>
   )
 }
@@ -314,6 +419,11 @@ const css = `
 .fh-recent { color:var(--threat-med); }
 .fh-list { overflow-y:auto; flex:1; min-height:80px; }
 .fh-empty { color:var(--muted); font-size:12px; padding:10px; }
+.fh-searched { margin-left:8px; font-family:var(--mono); font-size:10px; }
+.fh-to { align-self:center; font-family:var(--mono); font-size:11px; color:var(--muted); }
+.fh-sel[type=date] { color-scheme:dark; min-width:0; }
+.fh-storage { padding:7px 10px; border-top:1px solid var(--bg-border); background:var(--bg1);
+  font-family:var(--mono); font-size:10px; line-height:1.5; color:var(--muted); }
 .fh-item { padding:8px 10px; border-bottom:1px solid var(--bg-border); cursor:pointer; }
 .fh-item:hover { background:var(--bg1); }
 .fh-item.sel { background:var(--bg2); border-left:2px solid var(--steel-blue); }

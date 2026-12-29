@@ -452,7 +452,7 @@ KESTREL connects to the KESTREL Server via WebSocket (`/ws`) and receives a full
 | **Live Map** | Leaflet map with threat-coloured drone markers, RF-contact diamonds, MLAT circles, mismatch lines, node pulse rings, track trails, and **operator (pilot) markers** — when a drone broadcasts its operator position, a steel-blue pilot pin is dropped and tethered to the drone with a dashed line. Contacts seen in the last ~2 min show solid; older ones dim and drop off the live map after 15 min; a dismiss control hides one immediately. |
 | **Threats** | Full-width panel with animated 0–100 score gauges, 8-factor breakdown bars, MLAT position detail, spoof confidence meter, and an "RF / No RID" strip. Live drones show solid; stale ones (>2 min) are dimmed. |
 | **Packet Feed** | Detection stream pre-seeded with the last 150 detections on load, then live via WebSocket. Includes SDR-classified RF links with RID / no-RID tags. |
-| **Flights** | Historical sorties — detections grouped into flights (new flight after a >5 min gap). Filterable flight list; the selected flight shows its path, operator location, detecting nodes, altitude/speed profile, a time-scrub replay, and GPX/KML/CSV export. No-RID / RF-only contacts are listed separately. |
+| **Flights** | Historical sorties — detections grouped into flights (new flight after a >5 min gap). Filterable by the last 6 hours up to a year, all history or your own dates; older flights load in pages. Nothing deletes flight history, and the view shows how much space it uses. The selected flight shows its path, operator location, detecting nodes, altitude/speed profile, a time-scrub replay, and GPX/KML/CSV export. No-RID / RF-only contacts are listed separately. |
 | **System** | Live status cards for every node and the server (CPU/mem/disk, temp, uptime, GPS sats, DB/MQTT), each node with its **Radios** table: every radio's state, live rates and the reason if something's wrong. Historical charts (1h–7d range, ~7-day retention) with warning bands. The **Settings** tab holds the live-editable alert thresholds, including returning drones, node offline / radio down timing and the low-aircraft advisory. |
 
 ![Threats view: score gauges, factor breakdown and MLAT detail](docs/screenshot-threats.png)
@@ -566,10 +566,12 @@ POST /api/notify/test                   Send a test push
 ### Flights
 
 ```
-GET  /api/flights                       Flight list (filter: range, compliant, node, min_threat)
+GET  /api/flights                       Flight list, last heard first (filter: range = 1h | 6h | 24h | 7d | 30d | 90d | 1y | all,
+                                        or start / end; compliant, node, min_threat, q). For the next page, pass `next` back as cursor
+GET  /api/flights/storage               Space the detection history uses
 GET  /api/flights/{id}                  Flight detail — path, operator, detecting nodes, profile
 GET  /api/flights/{id}/export?format=   gpx | kml | csv download
-GET  /api/flights/rf-contacts           No-RID / RF-only contacts over a range
+GET  /api/flights/rf-contacts           No-RID / RF-only contacts over a range (same range and paging)
 ```
 
 ### Alert categories

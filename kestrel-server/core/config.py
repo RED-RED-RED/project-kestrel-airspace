@@ -91,6 +91,8 @@ class Settings(BaseSettings):
     flight_min_points: int = 3                  # Fewer points than this is a stray ping, not a flight
 
     # ---- Retention ----
+    # Not enforced: nothing deletes detections or alerts, and flight history is
+    # kept on purpose. The Flights view shows the space it takes.
     detection_retention_days: int = 30
     alert_retention_days: int = 90
 

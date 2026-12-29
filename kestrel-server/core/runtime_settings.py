@@ -72,7 +72,6 @@ READONLY_DISPLAY = [
     "rf_alert_min_confidence", "rf_correlation_radius_m",
     "flight_gap_s", "flight_min_points",
     "server_health_interval_s", "ws_broadcast_interval_ms",
-    "detection_retention_days", "alert_retention_days",
 ]
 
 _overrides: dict[str, object] = {}
