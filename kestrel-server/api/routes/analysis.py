@@ -7,6 +7,8 @@ REST endpoints for threat scores, MLAT results, and position mismatch data.
 import json
 from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
+from analysis.pipeline import current_mlat_sql
+from analysis.trilateration import ESTIMATE_MAX_AGE_S
 from db.database import get_pool
 
 router = APIRouter()
@@ -21,14 +23,13 @@ async def list_threats(
     pool = await get_pool()
     level_filter = level if level in ('high', 'medium', 'low') else None
     async with pool.acquire() as conn:
-        rows = await conn.fetch("""
+        rows = await conn.fetch(f"""
             SELECT
                 drone_id, threat_score, threat_level, threat_factors,
-                mlat_lat, mlat_lon, mlat_radius_m, mlat_mismatch_m,
-                spoof_confidence, mlat_node_count,
+                {current_mlat_sql()},
                 lat AS broadcast_lat, lon AS broadcast_lon,
                 operator_id, ua_type, height_agl, agl_m, agl_src, speed_h,
-                last_seen, detecting_nodes, has_valid_rid,
+                last_seen, detecting_nodes, active_nodes, has_valid_rid,
                 analysis_updated_at
             FROM drone_tracks
             WHERE last_seen > NOW() - INTERVAL '5 minutes'
@@ -57,17 +58,16 @@ async def get_drone_threat(drone_id: str):
     """Detailed threat assessment for a single drone."""
     pool = await get_pool()
     async with pool.acquire() as conn:
-        row = await conn.fetchrow("""
+        row = await conn.fetchrow(f"""
             SELECT
                 drone_id, threat_score, threat_level, threat_factors,
-                mlat_lat, mlat_lon, mlat_radius_m, mlat_mismatch_m,
-                spoof_confidence, mlat_node_count,
+                {current_mlat_sql()},
                 lat AS broadcast_lat, lon AS broadcast_lon,
                 alt_baro, height_agl, agl_m, agl_src, speed_h, heading,
                 operator_id, id_type, ua_type,
                 operator_lat, operator_lon, description,
                 first_seen, last_seen, detection_count,
-                detecting_nodes, has_valid_rid,
+                detecting_nodes, active_nodes, has_valid_rid,
                 analysis_updated_at
             FROM drone_tracks
             WHERE drone_id = $1
@@ -99,17 +99,16 @@ async def list_mlat_results(
     """Active drones where MLAT position estimation has run."""
     pool = await get_pool()
     async with pool.acquire() as conn:
-        rows = await conn.fetch("""
+        rows = await conn.fetch(f"""
             SELECT
                 drone_id,
-                mlat_lat, mlat_lon, mlat_radius_m,
-                mlat_mismatch_m, spoof_confidence, mlat_node_count,
+                {current_mlat_sql()},
                 lat AS broadcast_lat, lon AS broadcast_lon,
                 threat_score, threat_level,
                 last_seen
             FROM drone_tracks
             WHERE last_seen > NOW() - INTERVAL '5 minutes'
-              AND mlat_lat IS NOT NULL
+              AND mlat_at > NOW() - INTERVAL '{ESTIMATE_MAX_AGE_S:.0f} seconds'
               AND mlat_mismatch_m >= $1
             ORDER BY mlat_mismatch_m DESC
             LIMIT $2
@@ -123,7 +122,7 @@ async def analysis_stats():
     """Summary statistics for the threat/MLAT analysis layer."""
     pool = await get_pool()
     async with pool.acquire() as conn:
-        row = await conn.fetchrow("""
+        row = await conn.fetchrow(f"""
             SELECT
                 COUNT(*) FILTER (WHERE last_seen > NOW() - INTERVAL '5 minutes')
                     AS active_drones,
@@ -136,11 +135,11 @@ async def analysis_stats():
                     AND threat_level = 'medium')
                     AS medium_threat,
                 COUNT(*) FILTER (
-                    WHERE last_seen > NOW() - INTERVAL '5 minutes'
+                    WHERE mlat_at > NOW() - INTERVAL '{ESTIMATE_MAX_AGE_S:.0f} seconds'
                     AND mlat_mismatch_m > 250)
                     AS position_mismatch,
                 COUNT(*) FILTER (
-                    WHERE last_seen > NOW() - INTERVAL '5 minutes'
+                    WHERE mlat_at > NOW() - INTERVAL '{ESTIMATE_MAX_AGE_S:.0f} seconds'
                     AND spoof_confidence > 0.7)
                     AS likely_spoofed,
                 AVG(threat_score) FILTER (

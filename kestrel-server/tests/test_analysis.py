@@ -405,6 +405,7 @@ class TestThreatScorer:
         mlat = MagicMock()
         mlat.mismatch_m = 800.0
         mlat.spoof_confidence = 0.92
+        mlat.quality = "ok"
 
         result = scorer.score(d, mlat_result=mlat)
         assert result.level == "high", f"score={result.score}, factors={result.to_dict()['factors']}"

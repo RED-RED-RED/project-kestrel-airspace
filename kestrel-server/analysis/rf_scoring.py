@@ -69,7 +69,7 @@ _DEFAULT_NO_RID_WEIGHT = 0.3
 # clutter (a meter on a pole is both strong and sustained). A link here can only
 # escalate to an alert when corroborated — seen by multiple nodes, or (future)
 # paired with a concurrent 2.4/5.8 link. Until then it stays visible but low.
-_NEEDS_CORROBORATION = {"900", "433"}
+NEEDS_CORROBORATION = {"900", "433"}
 _MIN_CORROBORATING_NODES = 2
 
 
@@ -106,7 +106,8 @@ def score_rf_contact(contact: dict) -> RFThreat:
     Score a contact dict (an rf_contacts row, or an equivalent dict).
 
     Expected keys: signal_type, band, correlated (bool), best_rssi/last_rssi
-    (dBm), detecting_nodes (list) or node_count (int), detection_count (int).
+    (dBm), active_nodes or detecting_nodes (list) or node_count (int),
+    detection_count (int).
     """
     t = RFThreat()
     sig = contact.get("signal_type", "unknown")
@@ -123,7 +124,7 @@ def score_rf_contact(contact: dict) -> RFThreat:
     else:
         t.no_rid_correlation = 0.0
 
-    nodes = contact.get("detecting_nodes")
+    nodes = contact.get("active_nodes") or contact.get("detecting_nodes")
     node_count = contact.get("node_count")
     if node_count is None:
         node_count = len(nodes) if nodes else 1
@@ -148,7 +149,7 @@ def score_rf_contact(contact: dict) -> RFThreat:
     # threshold ("low") until a second node corroborates it. A real drone
     # control link near the airfield is seen by multiple nodes and escalates
     # normally.
-    if band in _NEEDS_CORROBORATION and node_count < _MIN_CORROBORATING_NODES:
+    if band in NEEDS_CORROBORATION and node_count < _MIN_CORROBORATING_NODES:
         t.score = min(t.score, MEDIUM_THRESHOLD - 1)
         t.level = _level(t.score)
     return t

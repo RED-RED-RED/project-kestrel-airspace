@@ -35,7 +35,7 @@ Limitations
 
 Output
 ------
-Publishes estimated position + confidence radius + spoof confidence to:
+Publishes estimated position + fit error + spoof confidence + quality to:
   - drone_tracks.mlat_lat, drone_tracks.mlat_lon, drone_tracks.mlat_radius_m
   - A new 'position_mismatch' alert if broadcast vs. estimated diverge
 """
@@ -111,6 +111,15 @@ EARTH_RADIUS_M  = 6_371_000.0
 # Spoof detection: if broadcast vs. estimated diverge by more than this, flag it
 SPOOF_THRESHOLD_M = 250.0
 
+# An estimate older than this no longer describes the drone
+ESTIMATE_MAX_AGE_S = 30.0
+
+# When not to trust an estimate. The fit error says how well the ranges agree
+# with each other, not how far off the position is, so geometry is checked too.
+MIN_NODE_SPREAD = 0.2      # nodes' narrow / wide extent; near a line, the mirror point fits as well
+MAX_DILUTION    = 3.0      # position error per unit of range error (3 well-placed nodes: ~1.2)
+MAX_FIT_ERROR   = 0.5      # fit error / average range
+
 
 @dataclass
 class NodeObservation:
@@ -128,13 +137,15 @@ class TrilaterationResult:
     drone_id:         str
     est_lat:          float
     est_lon:          float
-    est_radius_m:     float   # 68% confidence radius
+    est_radius_m:     float   # fit error, kept within 20-500 m for drawing; not an accuracy
     broadcast_lat:    Optional[float]   # None: the drone reported no position
     broadcast_lon:    Optional[float]
     mismatch_m:       Optional[float]   # broadcast vs. estimated; None without a broadcast
     spoof_confidence: Optional[float]   # 0.0–1.0; None without a broadcast
     node_count:       int
     ts:               float
+    fit_error_m:      float = 0.0    # RMS difference between the ranges and the estimate
+    quality:          str = "ok"     # "ok" | "poor_geometry" | "poor_fit"
 
 
 class TrilaterationEngine:
@@ -260,7 +271,7 @@ class TrilaterationEngine:
             result = minimize(cost, x0=[x0, y0], method='Nelder-Mead',
                               options={'maxiter': 1000, 'xatol': 1.0, 'fatol': 0.1})
 
-            if not result.success and result.fun > 1e6:
+            if not (result.success and np.all(np.isfinite(result.x)) and np.isfinite(result.fun)):
                 log.debug(f"Trilateration failed for {drone_id}: {result.message}")
                 return None
 
@@ -269,14 +280,17 @@ class TrilaterationEngine:
             # ── Back-project to lat/lon ─────────────────────────────────────
             est_lat, est_lon = _xy_to_latlng(est_x, est_y, lat0, lon0)
 
-            # ── Confidence radius (RMSE of residuals in metres) ────────────
+            # ── Fit error (RMS of residuals in metres) and quality ─────────
             dx = node_xy[:, 0] - est_x
             dy = node_xy[:, 1] - est_y
             d_est = np.sqrt(dx**2 + dy**2)
             residuals = d_est - distances
             rmse = float(np.sqrt(np.mean(residuals**2)))
-            # Clamp to a reasonable range
-            confidence_radius = float(np.clip(rmse, 20.0, 500.0))
+            quality = "ok"
+            if _poor_geometry(node_xy, result.x):
+                quality = "poor_geometry"
+            elif rmse > MAX_FIT_ERROR * float(np.mean(distances)):
+                quality = "poor_fit"
 
             # ── Mismatch vs. broadcast position ────────────────────────────
             mismatch_m = spoof_confidence = None
@@ -293,13 +307,15 @@ class TrilaterationEngine:
                 drone_id         = drone_id,
                 est_lat          = round(est_lat, 6),
                 est_lon          = round(est_lon, 6),
-                est_radius_m     = round(confidence_radius, 1),
+                est_radius_m     = round(float(np.clip(rmse, 20.0, 500.0)), 1),
                 broadcast_lat    = broadcast_lat,
                 broadcast_lon    = broadcast_lon,
                 mismatch_m       = mismatch_m,
                 spoof_confidence = spoof_confidence,
                 node_count       = len(observations),
                 ts               = time.time(),
+                fit_error_m      = round(rmse, 1),
+                quality          = quality,
             )
 
         except Exception as e:
@@ -321,6 +337,19 @@ def _rssi_to_distance(
         return 1.0
     exponent = (ref - rssi_dbm) / (10.0 * exp)
     return float(1.0 * (10.0 ** exponent))
+
+
+def _poor_geometry(node_xy, est) -> bool:
+    """Whether the nodes' layout can't pin down a position at `est`."""
+    spread = np.linalg.svd(node_xy - node_xy.mean(axis=0), compute_uv=False)
+    if spread[1] < MIN_NODE_SPREAD * spread[0]:
+        return True
+    away = node_xy - est
+    unit = away / np.maximum(np.linalg.norm(away, axis=1, keepdims=True), 1.0)
+    normal = unit.T @ unit
+    if np.linalg.det(normal) < 1e-6:
+        return True
+    return float(np.sqrt(np.trace(np.linalg.inv(normal)))) > MAX_DILUTION
 
 
 def _latlng_to_xy(lat: float, lon: float, lat0: float, lon0: float) -> tuple[float, float]:

@@ -4,7 +4,7 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { useStore, selectActiveDrones, selectAllNodes, selectRfContacts, selectAircraft, isStale,
          RF_SIGNAL_LABELS, RF_BAND_LABELS, useUnits, fmtAgl, aglNote, fmtSpeed, fmtDist,
-         fmtAltFt, fmtSpeedKt, hasPosition, isPositionOld, posAge, isUnidentified } from '../store/useStore'
+         fmtAltFt, fmtSpeedKt, hasPosition, isPositionOld, posAge, isUnidentified, activeNodes, mlatWarning } from '../store/useStore'
 import { colors } from '../theme/colors'
 import { esc, safe } from '../escape'
 
@@ -14,7 +14,7 @@ const AC_COLOR = '#9FB4C4'
 
 // ── RF contact marker (SDR-classified link; no exact position) ──────────────
 function rfColor(c) {
-  if (c.correlated === true) return colors.threatLow          // Remote ID lines up
+  if (c.correlated === true) return colors.threatLow          // a Remote ID drone is nearby
   // Uncorrelated: color by threat score, so an uncorroborated ISM link (lone
   // 900 MHz meter, scored low) is muted, not alarming red. Only escalated
   // dark links (medium/high) read as a threat.
@@ -49,7 +49,7 @@ function rfPopupHtml(c, imperial) {
     : c.correlated === false
       ? '<span style="color:var(--text-muted)">No Remote ID — uncorroborated (likely ground/ISM)</span>'
       : c.correlated === true
-        ? `<span style="color:${colors.threatLow}">Correlates with Remote ID ${c.correlated_drone_id || ''}</span>`
+        ? `<span style="color:${colors.threatLow}">Remote ID drone nearby, possible match: ${c.correlated_drone_id || ''}${c.correlation_count > 1 ? ` or ${c.correlation_count - 1} more` : ''}</span>`
         : '<span style="color:var(--text-muted)">correlation unknown</span>'
   return `
     <div style="font-family:var(--mono);font-size:10px;line-height:1.7;min-width:190px;">
@@ -61,8 +61,8 @@ function rfPopupHtml(c, imperial) {
       <div><span style="color:${colors.textMuted}">CONF  </span>${c.confidence != null ? Math.round(c.confidence*100)+'%' : '—'}</div>
       <div><span style="color:${colors.textMuted}">SCORE </span><span style="color:${color}">${c.threat_score != null ? c.threat_score.toFixed(0) : '—'}</span></div>
       <div style="margin-top:3px;">${corr}</div>
-      <div style="margin-top:3px;color:${colors.textMuted}">seen by ${(c.detecting_nodes||[]).join(', ')}</div>
-      <div style="color:${colors.textMuted};font-size:8px;margin-top:2px;">ring = RSSI range estimate, not a position fix</div>
+      <div style="margin-top:3px;color:${colors.textMuted}">heard by ${activeNodes(c).join(', ')}</div>
+      <div style="color:${colors.textMuted};font-size:8px;margin-top:2px;">signal activity: may be more than one transmitter<br/>ring = RSSI range estimate, not a position fix</div>
     </div>`
 }
 
@@ -270,7 +270,8 @@ function dronePopupHtml(drone, imperial = false) {
       <span style="color:${(drone.spoof_confidence??0) > 0.6 ? colors.threatHigh : colors.threatLow}">
         ${((drone.spoof_confidence??0)*100).toFixed(0)}%
       </span></div>
-    <div><span style="color:${colors.textMuted}">±RAD  </span>${fmtDist(drone.mlat_radius_m, imperial)}</div>` : ''
+    <div><span style="color:${colors.textMuted}">FIT   </span>${fmtDist(drone.mlat_fit_error_m, imperial)} error</div>
+    ${mlatWarning(drone) ? `<div style="color:${colors.threatMed}">${mlatWarning(drone)}</div>` : ''}` : ''
 
   return `<div style="font-family:var(--mono);font-size:11px;line-height:1.8;min-width:220px;">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
@@ -289,7 +290,7 @@ function dronePopupHtml(drone, imperial = false) {
     <div><span style="color:${colors.textMuted}">HDG  </span>${drone.heading != null ? drone.heading.toFixed(0) + '°' : '—'}</div>
     ${posAge(drone) ? `<div><span style="color:${colors.textMuted}">POS  </span><span style="color:${colors.threatMed}">last reported ${posAge(drone)}</span></div>` : ''}
     <div><span style="color:${colors.textMuted}">OP   </span><span style="color:${colors.textPrimary}">${drone.operator_id||'—'}</span></div>
-    <div style="margin-top:3px;color:${colors.textMuted}">via ${(drone.detecting_nodes||[]).join(', ')}</div>
+    <div style="margin-top:3px;color:${colors.textMuted}">via ${activeNodes(drone).join(', ')}</div>
     ${mlat}
   </div>`
 }
@@ -588,10 +589,10 @@ export default function MapView() {
 
         if (mlatMarkRef.current[id]) {
           mlatMarkRef.current[id].setLatLng(mll).setIcon(mlatIcon(spoof))
-          mlatMarkRef.current[id].setTooltipContent(`MLAT — ${esc(id)}<br/>Δ${fmtDist(drone.mlat_mismatch_m, imperial)} mismatch`)
+          mlatMarkRef.current[id].setTooltipContent(`MLAT — ${esc(id)}<br/>Δ${fmtDist(drone.mlat_mismatch_m, imperial)} mismatch${mlatWarning(drone) ? `<br/>${mlatWarning(drone)}` : ''}`)
         } else {
           mlatMarkRef.current[id] = L.marker(mll, { icon:mlatIcon(spoof), zIndexOffset:5 })
-            .bindTooltip(`MLAT — ${esc(id)}<br/>Δ${fmtDist(drone.mlat_mismatch_m, imperial)} mismatch`, {
+            .bindTooltip(`MLAT — ${esc(id)}<br/>Δ${fmtDist(drone.mlat_mismatch_m, imperial)} mismatch${mlatWarning(drone) ? `<br/>${mlatWarning(drone)}` : ''}`, {
               direction:'top', opacity:0.9
             }).addTo(map)
         }

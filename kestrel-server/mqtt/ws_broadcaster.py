@@ -113,7 +113,7 @@ class WSBroadcaster:
         })
 
     async def broadcast_rf_detection(self, event, contact_id, threat, correlated,
-                                     est_lat, est_lon, est_radius) -> None:
+                                     correlated_drone_id, active_nodes, est_lat, est_lon, est_radius) -> None:
         """Push a classified RF link to the packet feed and RF layer."""
         if _manager.count == 0:
             return
@@ -129,7 +129,9 @@ class WSBroadcaster:
                 "rssi":         sig.rssi,
                 "confidence":   sig.confidence,
                 "correlated":   correlated,
-                "compliant":    bool(correlated),
+                "correlated_drone_id": correlated_drone_id,
+                "active_nodes": active_nodes,
+                "compliant":    None if correlated else False,
                 "threat_score": round(threat.score, 1),
                 "threat_level": threat.level,
                 "est_lat":      est_lat,

@@ -259,6 +259,12 @@ async def _create_schema(pool: Pool):
             ("pos_at",              "TIMESTAMPTZ"),
             # Unidentified contacts: the drone ID the same radio sent later
             ("identified_as",       "TEXT"),
+            # Position estimate: raw fit error, how far to trust it, and when
+            ("mlat_fit_error_m",    "REAL"),
+            ("mlat_quality",        "TEXT"),
+            ("mlat_at",             "TIMESTAMPTZ"),
+            # Nodes hearing it now; detecting_nodes is every node that ever did
+            ("active_nodes",        "TEXT[]"),
         ]:
             try:
                 await conn.execute(
@@ -373,7 +379,8 @@ async def _create_schema(pool: Pool):
         # ---- rf_contacts table (live state, one row per classified emitter) ----
         # An RF contact is a link the SDR classified (ELRS, DJI, FPV video, ...)
         # without decoding Remote ID. It is NOT a drone_track; it may or may not
-        # correlate with one. contact_id defaults to "<node>:<type>:<band>".
+        # correlate with one. It is activity, not one aircraft: two similar
+        # transmitters near a node share a contact. contact_id defaults to "<node>:<type>:<band>".
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS rf_contacts (
                 contact_id          TEXT PRIMARY KEY,
@@ -399,6 +406,15 @@ async def _create_schema(pool: Pool):
                 threat_level        TEXT
             );
         """)
+        for col, dtype in [
+            ("active_since",       "TIMESTAMPTZ"),   # start of the current activity
+            ("active_nodes",       "TEXT[]"),        # nodes hearing matching activity now
+            # Why and when a Remote ID drone was taken as a possible match
+            ("correlation_reason", "TEXT"),          # "nearby" | "same_node"
+            ("correlation_count",  "INT"),           # how many drones it could be
+            ("correlated_at",      "TIMESTAMPTZ"),
+        ]:
+            await conn.execute(f"ALTER TABLE rf_contacts ADD COLUMN IF NOT EXISTS {col} {dtype};")
         await conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_rf_contacts_last_seen
                 ON rf_contacts (last_seen DESC);

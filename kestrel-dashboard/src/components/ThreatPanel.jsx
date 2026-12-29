@@ -4,7 +4,7 @@
 
 import { useState } from 'react'
 import { formatDistanceToNow } from 'date-fns'
-import { useStore, selectActiveDrones, selectRfContacts, selectDarkContacts, isStale, FACTOR_LABELS, threatColor, threatBg, threatLabel, useUnits, droneAgl, fmtAgl, fmtClimb, fmtSpeed, fmtDist, hasPosition, posAge, ridBadge } from '../store/useStore'
+import { useStore, selectActiveDrones, selectRfContacts, selectDarkContacts, isStale, FACTOR_LABELS, threatColor, threatBg, threatLabel, useUnits, droneAgl, fmtAgl, fmtClimb, fmtSpeed, fmtDist, hasPosition, posAge, ridBadge, activeNodes, mlatWarning } from '../store/useStore'
 
 const css = `
 .tp-wrap {
@@ -334,7 +334,7 @@ export default function ThreatPanel() {
 
         {rfContacts.length > 0 && (
           <div className="tp-rf">
-            <div className="tp-rf-head">RF Contacts (SDR)</div>
+            <div className="tp-rf-head">RF Activity (SDR)</div>
             {rfContacts.slice(0, 8).map(c => (
               <div key={c.contact_id} className="tp-rf-row" style={{ opacity: isStale(c, liveActiveS) ? 0.5 : 1 }}>
                 <span className="tp-rf-sig">{c.signal_type}</span>
@@ -343,7 +343,7 @@ export default function ThreatPanel() {
                 <span className={c.correlated === false
                                    ? ((c.threat_score ?? 0) >= 40 ? 'tp-rf-dark' : 'tp-rf-dark-low')
                                    : 'tp-rf-ok'}>
-                  {c.correlated === false ? 'NO RID' : 'RID ok'}
+                  {c.correlated === false ? 'NO RID' : 'RID nearby'}
                 </span>
                 <span className="tp-rf-score" style={{ color: threatColor(c.threat_score) }}>
                   {c.threat_score != null ? c.threat_score.toFixed(0) : '—'}
@@ -443,7 +443,7 @@ export default function ThreatPanel() {
                     { label:'Position',  val: hasPosition(drone)
                         ? `${drone.lat.toFixed(4)}, ${drone.lon.toFixed(4)}${posAge(drone) && ` · ${posAge(drone)}`}` : 'not reported' },
                     { label:'Detections',val: (drone.detection_count ?? 0).toString() },
-                    { label:'Nodes',     val: (drone.detecting_nodes||[]).join(', ') || '—' },
+                    { label:'Nodes',     val: activeNodes(drone).join(', ') || '—' },
                     { label:'Last RSSI', val: drone.last_rssi != null ? drone.last_rssi+' dBm' : '—' },
                   ].map(({ label, val }) => (
                     <div key={label} style={{background:'var(--bg2)',border:'1px solid var(--border)',borderRadius:3,padding:'5px 8px'}}>
@@ -475,7 +475,9 @@ export default function ThreatPanel() {
                         { key:'Estimated Position', val:`${drone.mlat_lat.toFixed(5)}, ${drone.mlat_lon.toFixed(5)}` },
                         { key:'Broadcast Position', val: hasPosition(drone) ? `${drone.lat.toFixed(5)}, ${drone.lon.toFixed(5)}` : 'not reported' },
                         { key:'Position Mismatch',  val: <span style={{color: drone.mlat_mismatch_m>250?'var(--danger)':'var(--olive)'}}>{fmtDist(drone.mlat_mismatch_m, imperial)}</span> },
-                        { key:'Confidence Radius',  val: `±${fmtDist(drone.mlat_radius_m, imperial)}` },
+                        { key:'Fit Error',          val: fmtDist(drone.mlat_fit_error_m, imperial) },
+                        { key:'Quality',            val: mlatWarning(drone)
+                            ? <span style={{color:'var(--amber)'}}>{mlatWarning(drone)}</span> : 'No warnings' },
                         { key:'Node Count',         val: `${drone.mlat_node_count} nodes` },
                       ].map(({ key, val }) => (
                         <div key={key} className="mlat-row">

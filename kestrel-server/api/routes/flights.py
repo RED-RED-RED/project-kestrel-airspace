@@ -134,7 +134,7 @@ async def rf_contact_history(range: str = Query("24h"), dark_only: bool = Query(
             rows = await conn.fetch(f"""
                 SELECT contact_id, first_seen, last_seen, signal_type, band,
                        center_freq_hz, best_rssi, last_rssi, confidence,
-                       detecting_nodes, detection_count, correlated,
+                       detecting_nodes, active_nodes, detection_count, correlated,
                        est_lat, est_lon, est_radius_m, threat_score, threat_level
                 FROM rf_contacts
                 WHERE last_seen > NOW() - INTERVAL '{window}'

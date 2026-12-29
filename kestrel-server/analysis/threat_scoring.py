@@ -108,7 +108,8 @@ class ThreatScorer:
     ) -> ThreatFactors:
         """
         drone: dict matching the drone_tracks table schema
-        mlat_result: TrilaterationResult from the trilateration engine, or None
+        mlat_result: TrilaterationResult from the trilateration engine (or the
+        stored one while it is current), or None
         """
         f = ThreatFactors()
 
@@ -128,6 +129,8 @@ class ThreatScorer:
             f.position_mismatch = _sigmoid(
                 (mlat_result.mismatch_m - 250.0) / 150.0
             )
+            if mlat_result.quality not in (None, "ok"):
+                f.position_mismatch *= 0.5      # a weak estimate is weak evidence
 
         # ── Factor 3: High altitude without operator ID ────────────────────
         # Resolved AGL (analysis/agl.py); rows from before that column existed
@@ -153,7 +156,8 @@ class ThreatScorer:
             f.unknown_ua_type = 0.9
 
         # ── Factor 5: Single node only ─────────────────────────────────────
-        detecting_nodes = drone.get("detecting_nodes") or []
+        # Nodes hearing it now. detecting_nodes is every node that ever did.
+        detecting_nodes = drone.get("active_nodes") or drone.get("detecting_nodes") or []
         if len(detecting_nodes) == 1:
             f.single_node_only = 1.0
         elif len(detecting_nodes) == 2:

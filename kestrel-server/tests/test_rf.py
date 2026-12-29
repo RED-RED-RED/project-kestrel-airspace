@@ -169,19 +169,19 @@ class TestCorrelation:
     async def test_correlates_with_nearby_rid_track(self, subscriber):
         _, conn = mock_pool(tracks=[{"drone_id": "DJI-1", "lat": 40.0001, "lon": -99.9999}])
         event = make_rf_event(node_lat=40.0, node_lon=-100.0)
-        correlated, drone_id = await subscriber._correlate_rf(conn, event)
-        assert correlated and drone_id == "DJI-1"
+        near = await subscriber._rid_drones_near(conn, event)
+        assert [n["drone_id"] for n in near] == ["DJI-1"]
 
     async def test_no_correlation_when_rid_track_far(self, subscriber):
         _, conn = mock_pool(tracks=[{"drone_id": "DJI-1", "lat": 40.5, "lon": -100.9}])
         event = make_rf_event(node_lat=40.0, node_lon=-100.0)
-        correlated, drone_id = await subscriber._correlate_rf(conn, event)
-        assert not correlated and drone_id is None
+        near = await subscriber._rid_drones_near(conn, event)
+        assert near == []
 
     async def test_no_correlation_when_no_tracks(self, subscriber):
         _, conn = mock_pool(tracks=[])
-        correlated, drone_id = await subscriber._correlate_rf(conn, make_rf_event())
-        assert not correlated and drone_id is None
+        near = await subscriber._rid_drones_near(conn, make_rf_event())
+        assert near == []
 
     async def test_picks_closest_track(self, subscriber):
         _, conn = mock_pool(tracks=[
@@ -189,8 +189,8 @@ class TestCorrelation:
             {"drone_id": "NEAR", "lat": 40.0001, "lon": -99.9999},
         ])
         event = make_rf_event(node_lat=40.0, node_lon=-100.0)
-        _, drone_id = await subscriber._correlate_rf(conn, event)
-        assert drone_id == "NEAR"
+        near = await subscriber._rid_drones_near(conn, event)
+        assert [n["drone_id"] for n in near] == ["NEAR", "FAR"]
 
 
 # ── Handler end to end ───────────────────────────────────────────────────────

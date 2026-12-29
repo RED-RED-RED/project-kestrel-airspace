@@ -1,5 +1,5 @@
 // src/components/Sidebar.jsx
-import { useStore, selectAllNodes, selectActiveDrones, selectOpenAlerts, useUnits } from '../store/useStore'
+import { useStore, selectAllNodes, selectActiveDrones, selectOpenAlerts, useUnits, activeNodes } from '../store/useStore'
 import Icon from './Icons'
 import { RadioChips, radioCss } from './RadioStatus'
 
@@ -233,7 +233,7 @@ export default function Sidebar() {
                      : node.status === 'warn'   ? 'nd-warn'
                                                 : 'nd-offline'
             const detections = drones.filter(d =>
-              d.detecting_nodes?.includes(node.node_id)).length
+              activeNodes(d).includes(node.node_id)).length
 
             return (
               <div

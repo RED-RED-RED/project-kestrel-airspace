@@ -30,6 +30,7 @@ from models.schemas import DetectionEvent, NodeHeartbeat
 from mqtt.ws_broadcaster import WSBroadcaster
 from mqtt.notifier import notifier
 from analysis import rid_identity
+from analysis.rf_scoring import NEEDS_CORROBORATION, SIGNAL_SEVERITY
 from analysis.unidentified import is_unidentified
 from analysis.agl import resolve_aircraft_agl_ft, resolve_drone_agl
 from core import runtime_settings as rt
@@ -86,6 +87,11 @@ NO_POSITION_GAP_S = 60.0
 # changing. So each node alerts on them at most this often per level.
 UNIDENTIFIED_ALERT_INTERVAL_S = 600.0
 
+# A radio link that is probably from a drone but can't be told from other
+# causes is listed (low, no push) once it has lasted this long, and again after
+# it has been away for as long as a returning drone.
+UNCERTAIN_LINK_AFTER_S = 60.0
+
 
 class AlertEngine:
     def __init__(self, settings: Settings):
@@ -102,6 +108,8 @@ class AlertEngine:
         # 1 medium, 2 high), and (node_id, level) → time of the last alert
         self._unidentified: dict[str, int] = {}
         self._unidentified_sent: dict[tuple[str, int], float] = {}
+        # Uncertain RF links already listed: contact_id → last heard
+        self._uncertain_rf: dict[str, float] = {}
 
     def _cleanup_dedup(self) -> None:
         """Purge stale dedup entries every 5 minutes to prevent unbounded growth."""
@@ -119,6 +127,8 @@ class AlertEngine:
             self._unidentified.pop(k, None)
         for k in [k for k, (_, v) in self._no_position.items() if now - v > NO_POSITION_GAP_S]:
             del self._no_position[k]
+        for k in [k for k, v in self._uncertain_rf.items() if now - v > 86400]:
+            del self._uncertain_rf[k]
 
     def _seconds_away(self, drone_id: str, ts: float, prev_seen: float | None) -> float | None:
         """
@@ -434,13 +444,18 @@ class AlertEngine:
         })
 
     async def evaluate_rf(self, event, contact_id: str, threat, correlated: bool,
-                          corr_drone_id):
+                          corr_drone_id, active_s: float = 0.0, explained: bool = False):
         """
         Alert on classified RF links (SDR), deduplicated per contact.
 
         The headline rule is "RF link, no Remote ID": the SDR classified a drone
         control or video link but nothing nearby is broadcasting Remote ID. That
         is the non-compliant-drone case this system exists to surface.
+
+        Two cases are only listed, as "rf_uncertain": a control link in the
+        crowded 900/433 MHz bands that one node hears, and a link near a Remote
+        ID drone whose make doesn't account for it (`explained`), which could
+        be a second drone. `active_s` is how long the link has been active.
         """
         self._cleanup_dedup()
         sig = event.signal
@@ -471,6 +486,36 @@ class AlertEngine:
                     "lat": event.node_position.lat,
                     "lon": event.node_position.lon,
                 })
+            return
+
+        lone_ism = not correlated and sig.band in NEEDS_CORROBORATION
+        if ((lone_ism or (correlated and not explained))
+                and SIGNAL_SEVERITY.get(sig.signal_type, 0.0) >= 0.9
+                and sig.confidence >= getattr(self.settings, "rf_alert_min_confidence", 0.6)
+                and active_s >= UNCERTAIN_LINK_AFTER_S):
+            last = self._uncertain_rf.get(contact_id)
+            self._uncertain_rf[contact_id] = event.ts
+            if last is not None and event.ts - last < self._live("alert_returning_drone_after_s", 900):
+                return
+            why = ("Only this node hears it, and other equipment uses this band too."
+                   if lone_ism else
+                   f"{corr_drone_id} sends Remote ID nearby and may be the source, "
+                   f"but it could be a second drone.")
+            await self._emit({
+                "level": "low",
+                "category": "rf_uncertain",
+                "title": f"Possible drone link — {sig.signal_type} @ {sig.band}",
+                "description": (
+                    f"{event.node_id} has heard a {sig.signal_type} link "
+                    f"({sig.center_freq_hz/1e6:.1f} MHz, {sig.rssi:.0f} dBm, "
+                    f"conf {sig.confidence:.0%}) for {_duration(active_s)}. {why}"
+                ),
+                "drone_id": None,
+                "ref_id": contact_id,
+                "node_id": event.node_id,
+                "lat": event.node_position.lat,
+                "lon": event.node_position.lon,
+            })
 
     async def evaluate_aircraft(self, node_id: str, node_lat: float | None,
                                 node_lon: float | None, node_alt_m: float | None,

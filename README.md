@@ -449,7 +449,7 @@ KESTREL connects to the KESTREL Server via WebSocket (`/ws`) and receives a full
 
 | View | Description |
 |---|---|
-| **Live Map** | Leaflet map with threat-coloured drone markers, RF-contact diamonds, MLAT circles, confidence radii, mismatch lines, node pulse rings, track trails, and **operator (pilot) markers** — when a drone broadcasts its operator position, a steel-blue pilot pin is dropped and tethered to the drone with a dashed line. Contacts seen in the last ~2 min show solid; older ones dim and drop off the live map after 15 min; a dismiss control hides one immediately. |
+| **Live Map** | Leaflet map with threat-coloured drone markers, RF-contact diamonds, MLAT circles, mismatch lines, node pulse rings, track trails, and **operator (pilot) markers** — when a drone broadcasts its operator position, a steel-blue pilot pin is dropped and tethered to the drone with a dashed line. Contacts seen in the last ~2 min show solid; older ones dim and drop off the live map after 15 min; a dismiss control hides one immediately. |
 | **Threats** | Full-width panel with animated 0–100 score gauges, 8-factor breakdown bars, MLAT position detail, spoof confidence meter, and an "RF / No RID" strip. Live drones show solid; stale ones (>2 min) are dimmed. |
 | **Packet Feed** | Detection stream pre-seeded with the last 150 detections on load, then live via WebSocket. Includes SDR-classified RF links with RID / no-RID tags. |
 | **Flights** | Historical sorties — detections grouped into flights (new flight after a >5 min gap). Filterable flight list; the selected flight shows its path, operator location, detecting nodes, altitude/speed profile, a time-scrub replay, and GPX/KML/CSV export. No-RID / RF-only contacts are listed separately. |
@@ -473,11 +473,11 @@ Alerts can be dismissed individually (× button, visible on hover) or all at onc
 
 - **Drone marker** — colour-coded by threat score: green (low) / amber (medium) / red (high, pulsing). Numeric score label above each dot.
 - **MLAT marker** — dashed circle at RSSI-estimated position, colour encodes spoof confidence
-- **Confidence circle** — `L.circle` radius = MLAT uncertainty in metres
+- **MLAT circle** — radius = how well the signal strengths fit the estimate (20-500 m). It is not an accuracy: the drone can be outside it
 - **Mismatch line** — dashed line from broadcast position to MLAT estimate (drawn when > 100m divergence, red above 500m)
 - **Node hexagon** — steel-blue hex with expanding CSS pulse rings when online
 - **Track trail** — 60-point rolling history polyline, inherits threat colour
-- **RF contact** — amber diamond at the detecting node with a dashed ring (RSSI range estimate, **not** a position fix). Red + ⚠ only when escalated to medium/high; muted when it's uncorroborated ISM (e.g. a lone 900 MHz meter); green when it correlates to a Remote ID broadcast
+- **RF contact** — amber diamond at the detecting node with a dashed ring (RSSI range estimate, **not** a position fix). Red + ⚠ only when escalated to medium/high; muted when it's uncorroborated ISM (e.g. a lone 900 MHz meter); green when a Remote ID drone is nearby and may be the source. It shows signal activity, so two similar transmitters near a node share one marker
 - **Stale fade** — any contact not seen within ~2 min dims; it is removed from the live map after 15 min (still available in the Flights view)
 
 ### Building from source
@@ -584,13 +584,14 @@ GET  /api/flights/rf-contacts           No-RID / RF-only contacts over a range
 | `operator_spoof` | MEDIUM | Broadcast operator position is farther than `alert_operator_max_km` (default 5 km) from the drone — a tampered/spoofed operator field. The map draws the pilot tether in red. |
 | `new_drone` | LOW | First detection of a drone ID in the database |
 | `returning_drone` | MEDIUM | Known drone detected again after `alert_returning_drone_after_s` without a detection (default 15 min). Can be switched off in Settings |
-| `threat_score` | HIGH | Threat score crosses into ≥ 70 band |
-| `position_mismatch` | HIGH | MLAT estimate diverges > 250m from broadcast with spoof confidence > 60%. At most one per drone per minute |
+| `threat_score` | HIGH | Threat score reaches 70. Again only after it fell below 60, or the drone was away for `alert_returning_drone_after_s` |
+| `position_mismatch` | HIGH / MEDIUM | MLAT estimate diverges > 250m from broadcast with spoof confidence > 60%. MEDIUM when the estimate is weak (see [MLAT](#mlat--trilateration)). At most one per drone per minute |
 | `gps_jamming` | MEDIUM | KESTREL node reports GPS jamming (`warning` or `critical`) from UBX-NAV-STATUS |
 | `low_aircraft` | MEDIUM | Crewed aircraft below the configured AGL (default 400 ft) within range of a node (ADS-B; thresholds in Settings) |
 | `node_offline` | MEDIUM | Node disconnected from the broker, or no heartbeat for `node_offline_after_s` (default 5 min). Can be switched off in Settings |
 | `radio_down` | MEDIUM | One radio on an online node reported down for `radio_down_after_s` (default 2 min). Can be switched off in Settings |
-| `rf_no_rid` | HIGH / MEDIUM | SDR-classified drone link (2.4 / 5.8 GHz) with no correlating Remote ID broadcast. 900/433 MHz links need corroboration (a second node) before they alert |
+| `rf_no_rid` | HIGH / MEDIUM | SDR-classified drone link (2.4 / 5.8 GHz) with no Remote ID drone nearby. 900/433 MHz links need a second node that hears the same type of link within a minute |
+| `rf_uncertain` | LOW | Drone-like link that lasted a minute, but is either a 900/433 MHz link heard by one node, or near a Remote ID drone whose make doesn't account for it. Once until it has been away for `alert_returning_drone_after_s` |
 
 ### WebSocket
 
@@ -613,11 +614,11 @@ Each active drone receives a score from 0–100:
 | Factor | Weight | Triggers |
 |---|---|---|
 | No operator ID | **30** | Missing or suspiciously short operator ID |
-| Position mismatch | **25** | MLAT estimate diverges from broadcast (sigmoid at 250m) |
+| Position mismatch | **25** | MLAT estimate diverges from broadcast (sigmoid at 250m). Halved when the estimate is weak |
 | High altitude / no RID | **15** | Above 400ft AGL without operator ID |
 | Unknown UA type | **8** | Type field absent, "none", or "ground_obstacle" while airborne |
 | Speed anomaly | **8** | > 25 m/s (ramps) / > 50 m/s (max, physically implausible) |
-| Single node only | **7** | Only one KESTREL node detecting the drone |
+| Single node only | **7** | Only one KESTREL node heard the drone in the last minute |
 | Stale GPS | **4** | `last_seen` timestamp drifting behind wall clock |
 | No self-ID | **3** | Missing description string |
 
@@ -640,6 +641,8 @@ KESTREL uses weighted least-squares trilateration on RSSI measurements from ≥ 
 | Ideal (noiseless, open field, 4 nodes) | 50–80m |
 | Real-world (5 dB noise, suburban) | 150–250m |
 | Post-calibration improvement | ~40% reduction |
+
+**Weak estimates:** an estimate is flagged when the nodes are nearly in a line or badly placed for that position, or when the signal strengths disagree. A good fit doesn't prove the position is right. Estimates expire after 30 s.
 
 **Survey-in weight multiplier:** Nodes that have completed a GPS survey-in (`survey_complete = true`) receive a **3× weight** in the WLS solver. This reflects that their position is precisely known (sub-3m accuracy) rather than estimated from a live GPS fix. Deploy nodes with NEO-M9N receivers and allow the 10-minute survey-in to complete for best MLAT accuracy.
 
@@ -719,9 +722,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and workflow.
 | Suite | Covers | Tests |
 |---|---|---|
 | KESTREL-NODE | Remote ID parser + wire formats, GPS (UBX, survey-in, jamming, altitude, signal strength), Wi-Fi NAN, Bluetooth HCI, SDR classifier + scanner, ADS-B, settings, MQTT fallback, radio health, unknown and expired values | 305 |
-| KESTREL Server | Alert engine, AGL, low-aircraft advisory, trilateration + threat scoring, RF pipeline, flights, registry, Remote ID identity, settings, node watchdog, radio status, notifier, aircraft feed, API key, late and unknown values | 277 |
+| KESTREL Server | Alert engine, AGL, low-aircraft advisory, trilateration + threat scoring, RF pipeline, flights, registry, Remote ID identity, settings, node watchdog, radio status, notifier, aircraft feed, API key, late and unknown values | 310 |
 | Calibration | Engine, collector, config writer | 31 |
-| **Total** | | **613** |
+| **Total** | | **646** |
 
 CI runs all three suites plus the dashboard build on every push.
 

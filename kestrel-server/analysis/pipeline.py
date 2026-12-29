@@ -23,11 +23,14 @@ is already safely stored. Errors are logged but don't bubble up.
 import json
 import logging
 import time
+from types import SimpleNamespace
 from typing import Optional
 
-from analysis.trilateration import TrilaterationEngine, NodeObservation, TrilaterationResult
-from analysis.threat_scoring import ThreatScorer, ThreatFactors
+from analysis.trilateration import (ESTIMATE_MAX_AGE_S, NodeObservation, TrilaterationEngine,
+                                    TrilaterationResult)
+from analysis.threat_scoring import HIGH_THRESHOLD, ThreatScorer, ThreatFactors
 from analysis.unidentified import ID_TYPE, is_unidentified
+from core import runtime_settings as rt
 from core.config import Settings
 from models.schemas import DetectionEvent
 
@@ -36,6 +39,25 @@ log = logging.getLogger("pipeline")
 # A height or speed the drone stopped reporting this long ago no longer counts
 # towards its threat score.
 LOCATION_MAX_AGE_S = 30.0
+
+# After a threat_score alert, the score has to fall below this before another
+# one, so a score moving around the threshold alerts once.
+HIGH_CLEARED = HIGH_THRESHOLD - 10
+
+
+QUALITY_TEXT = {
+    "poor_geometry": "the nodes are badly placed for this position",
+    "poor_fit":      "the signal strengths don't agree on a position",
+}
+
+MLAT_COLUMNS = ("mlat_lat", "mlat_lon", "mlat_radius_m", "mlat_mismatch_m", "spoof_confidence",
+                "mlat_node_count", "mlat_fit_error_m", "mlat_quality", "mlat_at")
+
+
+def current_mlat_sql() -> str:
+    """SELECT columns for the estimate, NULL once it is too old to show."""
+    fresh = f"mlat_at > NOW() - INTERVAL '{ESTIMATE_MAX_AGE_S:.0f} seconds'"
+    return ", ".join(f"CASE WHEN {fresh} THEN {c} END AS {c}" for c in MLAT_COLUMNS)
 
 
 class AnalysisPipeline:
@@ -48,7 +70,7 @@ class AnalysisPipeline:
         self.settings     = settings
         self._trilat      = TrilaterationEngine()
         self._scorer      = ThreatScorer()
-        self._last_scores: dict[str, float] = {}   # drone_id → last_score (for change detection)
+        self._high_since_alert: dict[str, tuple[bool, float]] = {}   # drone_id → (still high, last heard)
         self._last_mismatch_alert: dict[str, float] = {}   # drone_id → time of last position_mismatch alert
 
     async def process(self, event: DetectionEvent, conn) -> None:
@@ -103,17 +125,23 @@ class AnalysisPipeline:
                 pos_at is None or event.ts - pos_at.timestamp() > LOCATION_MAX_AGE_S):
             drone_dict.update(agl_m=None, height_agl=None, speed_h=None)
 
+        # The last estimate stands until it expires, on the card and in the score
+        mlat_at = drone_dict.get("mlat_at")
+        expired = mlat_at is None or event.ts - mlat_at.timestamp() > ESTIMATE_MAX_AGE_S
+        evidence = mlat
+        if mlat is None and not expired:
+            evidence = SimpleNamespace(mismatch_m=drone_dict.get("mlat_mismatch_m"),
+                                       quality=drone_dict.get("mlat_quality"))
+
         # ── Step 3: Threat scoring ─────────────────────────────────────────
-        threat: ThreatFactors = self._scorer.score(drone_dict, mlat)
+        threat: ThreatFactors = self._scorer.score(drone_dict, evidence)
 
         # ── Step 4: Persist results ────────────────────────────────────────
-        await self._persist(conn, drone.id, threat, mlat)
+        await self._persist(conn, drone.id, threat, mlat, event.ts, expired)
 
         # ── Step 5: Alert on significant changes ──────────────────────────
-        prev_score = self._last_scores.get(drone.id, 0.0)
-        self._last_scores[drone.id] = threat.score
-
-        await self._maybe_alert(conn, drone.id, threat, mlat, prev_score)
+        became_high = self._became_high(drone.id, threat.score, event.ts, drone_dict)
+        await self._maybe_alert(conn, drone.id, threat, mlat, became_high)
 
         log.debug(
             f"[{drone.id}] score={threat.score:.0f} ({threat.level})"
@@ -128,8 +156,13 @@ class AnalysisPipeline:
         drone_id: str,
         threat: ThreatFactors,
         mlat: Optional[TrilaterationResult],
+        ts: float,
+        expired: bool,
     ) -> None:
-        """Write threat score and MLAT result into drone_tracks."""
+        """
+        Write threat score and MLAT result into drone_tracks. Without a new
+        result, the stored one is kept until it has expired.
+        """
 
         # Ensure the extra columns exist (idempotent — no-op if already present)
         await _ensure_analysis_columns(conn)
@@ -146,6 +179,9 @@ class AnalysisPipeline:
                     mlat_mismatch_m    = $8,
                     spoof_confidence   = $9,
                     mlat_node_count    = $10,
+                    mlat_fit_error_m   = $11,
+                    mlat_quality       = $12,
+                    mlat_at            = to_timestamp($13),
                     analysis_updated_at = NOW()
                 WHERE drone_id = $1
             """,
@@ -159,10 +195,15 @@ class AnalysisPipeline:
                 mlat.mismatch_m,
                 mlat.spoof_confidence,
                 mlat.node_count,
+                mlat.fit_error_m,
+                mlat.quality,
+                ts,
             )
         else:
-            await conn.execute("""
+            clear = "".join(f"{col} = NULL, " for col in MLAT_COLUMNS) if expired else ""
+            await conn.execute(f"""
                 UPDATE drone_tracks SET
+                    {clear}
                     threat_score        = $2,
                     threat_level        = $3,
                     threat_factors      = $4,
@@ -177,13 +218,35 @@ class AnalysisPipeline:
 
     # ── Alert generation ───────────────────────────────────────────────────
 
+    def _became_high(self, drone_id: str, score: float, ts: float, row: dict) -> bool:
+        """
+        Whether this score calls for a threat_score alert: it reached the high
+        level, and the drone wasn't there already. Being away as long as for a
+        returning_drone alert starts over. After a server restart, the stored
+        score tells whether it was already high.
+        """
+        away_after = rt.get("alert_returning_drone_after_s")
+        high, heard = self._high_since_alert.get(drone_id, (None, 0.0))
+        if high is None:
+            scored_at = row.get("analysis_updated_at")
+            high = (row.get("threat_score") or 0.0) >= HIGH_THRESHOLD and scored_at is not None
+            heard = scored_at.timestamp() if high else ts
+        if ts - heard >= away_after:
+            high = False
+        now_high = score >= (HIGH_CLEARED if high else HIGH_THRESHOLD)
+        self._high_since_alert[drone_id] = (now_high, ts)
+        if len(self._high_since_alert) > 1000:
+            self._high_since_alert = {k: v for k, v in self._high_since_alert.items()
+                                      if ts - v[1] < away_after}
+        return now_high and not high
+
     async def _maybe_alert(
         self,
         conn,
         drone_id: str,
         threat: ThreatFactors,
         mlat: Optional[TrilaterationResult],
-        prev_score: float,
+        became_high: bool,
     ) -> None:
         """Generate analysis-driven alerts on threshold crossings."""
         from mqtt.ws_broadcaster import WSBroadcaster
@@ -192,7 +255,7 @@ class AnalysisPipeline:
         # Alert: score crossed into HIGH
         # (the alert engine has its own alert for contacts without a drone ID)
         unidentified = is_unidentified(drone_id)
-        if threat.score >= 70 and prev_score < 70 and not unidentified:
+        if became_high and not unidentified:
             top_factors = _top_factors(threat)
             await _insert_alert(conn, broadcaster, {
                 "level":    "high",
@@ -206,8 +269,9 @@ class AnalysisPipeline:
         # (at most one per drone per alert_dedup_window_s, like the alert engine)
         if (mlat and mlat.mismatch_m is not None and mlat.mismatch_m > 250 and mlat.spoof_confidence > 0.6
                 and self._mismatch_alert_due(ID_TYPE if unidentified else drone_id)):
+            weak = mlat.quality != "ok"
             await _insert_alert(conn, broadcaster, {
-                "level":    "high",
+                "level":    "medium" if weak else "high",
                 "category": "position_mismatch",
                 "drone_id": drone_id,
                 "lat":      mlat.est_lat,
@@ -218,6 +282,7 @@ class AnalysisPipeline:
                     f"(spoof confidence {mlat.spoof_confidence*100:.0f}%). "
                     f"Broadcast: {mlat.broadcast_lat:.4f},{mlat.broadcast_lon:.4f} "
                     f"vs. estimated {mlat.est_lat:.4f},{mlat.est_lon:.4f}"
+                    + (f". The estimate is weak: {QUALITY_TEXT[mlat.quality]}." if weak else "")
                 ),
             })
 
@@ -292,6 +357,9 @@ async def _ensure_analysis_columns(conn) -> None:
         "mlat_mismatch_m":     "REAL",
         "spoof_confidence":    "REAL",
         "mlat_node_count":     "INT",
+        "mlat_fit_error_m":    "REAL",
+        "mlat_quality":        "TEXT",
+        "mlat_at":             "TIMESTAMPTZ",
         "analysis_updated_at": "TIMESTAMPTZ",
     }
 

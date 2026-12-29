@@ -1,5 +1,5 @@
 // src/components/RightPanel.jsx
-import { useStore, selectActiveDrones, selectOpenAlerts, threatColor, threatLabel, useUnits, fmtAgl, aglNote, fmtClimb, fmtSpeed, fmtDist, hasPosition, posAge, isUnidentified, ridBadge, selectHighAlerts } from '../store/useStore'
+import { useStore, selectActiveDrones, selectOpenAlerts, threatColor, threatLabel, useUnits, fmtAgl, aglNote, fmtClimb, fmtSpeed, fmtDist, hasPosition, posAge, isUnidentified, ridBadge, activeNodes, selectHighAlerts } from '../store/useStore'
 import { formatDistanceToNow } from 'date-fns'
 
 const css = `
@@ -466,7 +466,7 @@ function DroneDetail({ drone }) {
       </div>
       <div className="detail-row" style={{border:'none'}}>
         <span className="detail-row-label">Seen By</span>
-        <span className="detail-row-val">{(drone.detecting_nodes || []).join(', ') || '—'}</span>
+        <span className="detail-row-val">{activeNodes(drone).join(', ') || '—'}</span>
       </div>
     </div>
   )

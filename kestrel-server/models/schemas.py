@@ -299,9 +299,11 @@ class RFContactOut(BaseModel):
     detecting_nodes: list[str] = []
     detection_count: int = 0
     # Correlation with Remote ID
-    correlated: bool = False                # a Remote ID track lines up with this link
+    correlated: bool = False                # a Remote ID drone is nearby: a possible match
+    correlation_reason: Optional[str] = None   # "nearby" | "same_node"
+    correlation_count: Optional[int] = None    # how many drones it could be
     correlated_drone_id: Optional[str] = None
-    compliant: Optional[bool] = None        # None = unknown, False = link but no RID (dark)
+    compliant: Optional[bool] = None        # None = unknown (incl. a possible match), False = dark
     # Rough position (RSSI-weighted centroid of detecting nodes; not MLAT-grade)
     est_lat: Optional[float] = None
     est_lon: Optional[float] = None

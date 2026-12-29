@@ -200,6 +200,7 @@ export const useStore = create((set, get) => ({
             last_rssi:    pkt.rssi,
             confidence:   pkt.confidence,
             correlated:   pkt.correlated,
+            correlated_drone_id: pkt.correlated_drone_id,
             compliant:    pkt.compliant,
             threat_score: pkt.threat_score,
             threat_level: pkt.threat_level,
@@ -209,6 +210,7 @@ export const useStore = create((set, get) => ({
             last_seen:    pkt.ts,
             detecting_nodes: Array.from(new Set([
               ...(existing.detecting_nodes || []), pkt.node_id])),
+            active_nodes: pkt.active_nodes ?? existing.active_nodes,
           }
         },
         recentPackets: [{ kind: 'rf', ...pkt }, ...s.recentPackets].slice(0, 150),
@@ -260,6 +262,8 @@ export const useStore = create((set, get) => ({
             mlat_mismatch_m:  r.mlat_mismatch_m,
             spoof_confidence: r.spoof_confidence,
             mlat_node_count:  r.mlat_node_count,
+            mlat_fit_error_m: r.mlat_fit_error_m,
+            mlat_quality:     r.mlat_quality,
           }
         }
         set({ threatData: td })
@@ -462,6 +466,15 @@ export const droneAgl = d => d?.agl_m ?? (d?.height_agl || null)
 // their radio address (analysis/unidentified.py).
 export const isUnidentified = d => (d?.drone_id || '').startsWith('UNID-')
 export const ridBadge = d => isUnidentified(d) ? 'NO ID' : d?.has_valid_rid ? 'OK' : 'NO RID'
+
+// Nodes hearing a contact now, not every node that ever did
+export const activeNodes = d => d?.active_nodes ?? d?.detecting_nodes ?? []
+
+// Why a position estimate shouldn't be trusted, or null if nothing speaks against it
+export const mlatWarning = d => ({
+  poor_geometry: 'Weak: nodes badly placed for this position',
+  poor_fit:      'Weak: signal strengths disagree',
+})[d?.mlat_quality] || null
 
 // 0,0 is what older rows hold for a position that was never reported.
 export const hasPosition = d => d?.lat != null && d?.lon != null && !(d.lat === 0 && d.lon === 0)

@@ -167,7 +167,7 @@ def alert_conn():
 
 def mismatch():
     return MagicMock(mismatch_m=400.0, spoof_confidence=0.9, broadcast_lat=40.0,
-                     broadcast_lon=-100.0, est_lat=40.01, est_lon=-100.0)
+                     broadcast_lon=-100.0, est_lat=40.01, est_lon=-100.0, quality="ok")
 
 
 def threat(score=10):
@@ -179,7 +179,7 @@ def threat(score=10):
 
 async def test_threat_score_pushes(push):
     n, sent = push
-    await AnalysisPipeline(Settings())._maybe_alert(alert_conn(), "D1", threat(80), None, 0.0)
+    await AnalysisPipeline(Settings())._maybe_alert(alert_conn(), "D1", threat(80), None, True)
     assert [await c for c in sent] == [True]
     assert n._send.await_args.args[2] == 1          # high -> loud
 
@@ -190,12 +190,12 @@ async def test_position_mismatch_pushes_and_is_limited(push):
     with patch("analysis.pipeline.time.time") as clock:
         for t in (1000, 1001, 1059):
             clock.return_value = t
-            await p._maybe_alert(conn, "D1", threat(), mismatch(), 0.0)
+            await p._maybe_alert(conn, "D1", threat(), mismatch(), False)
         assert conn.fetchrow.await_count == 1
-        await p._maybe_alert(conn, "D2", threat(), mismatch(), 0.0)   # other drones unaffected
+        await p._maybe_alert(conn, "D2", threat(), mismatch(), False)   # other drones unaffected
         assert conn.fetchrow.await_count == 2
         clock.return_value = 1061
-        await p._maybe_alert(conn, "D1", threat(), mismatch(), 0.0)
+        await p._maybe_alert(conn, "D1", threat(), mismatch(), False)
         assert conn.fetchrow.await_count == 3
     assert [await c for c in sent] == [True, True, False]   # third is inside the push cooldown
 
@@ -203,5 +203,5 @@ async def test_position_mismatch_pushes_and_is_limited(push):
 async def test_authorized_drone_does_not_push(push):
     _, sent = push
     drone_registry.set_cached("D1", "authorized")
-    await AnalysisPipeline(Settings())._maybe_alert(alert_conn(), "D1", threat(80), None, 0.0)
+    await AnalysisPipeline(Settings())._maybe_alert(alert_conn(), "D1", threat(80), None, True)
     assert [await c for c in sent] == [False]

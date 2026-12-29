@@ -128,7 +128,7 @@ async def _build_live_state() -> dict:
                    speed_h, speed_v, heading, status,
                    id_type, ua_type, operator_id,
                    operator_lat, operator_lon, description,
-                   has_valid_rid, detection_count, detecting_nodes,
+                   has_valid_rid, detection_count, detecting_nodes, active_nodes,
                    make, model, mfr_code, id_source,
                    EXTRACT(EPOCH FROM (NOW() - last_seen))::int AS age_s,
                    EXTRACT(EPOCH FROM (NOW() - pos_at))::int AS pos_age_s
@@ -172,8 +172,9 @@ async def _build_live_state() -> dict:
             rf_rows = await conn.fetch(f"""
                 SELECT contact_id, first_seen, last_seen, signal_type, band,
                        center_freq_hz, bandwidth_hz, last_rssi, best_rssi,
-                       confidence, hop_rate_hz, detecting_nodes, detection_count,
+                       confidence, hop_rate_hz, detecting_nodes, active_nodes, detection_count,
                        correlated, correlated_drone_id, compliant,
+                       correlation_reason, correlation_count,
                        est_lat, est_lon, est_radius_m, threat_score, threat_level,
                        EXTRACT(EPOCH FROM (NOW() - last_seen))::int AS age_s
                 FROM rf_contacts

@@ -88,6 +88,21 @@ def _rssi_range_m(rssi: float) -> float:
     return 50.0 + frac * 1950.0
 
 
+# RF links on several nodes count as the same activity within these limits
+RF_MATCH_WINDOW_S = 60
+RF_MATCH_MAX_DISTANCE_M = 10_000.0
+RF_MATCH_CHANNEL_HZ = 20_000_000
+FIXED_CHANNEL = {"fpv_video_5g", "fpv_video_analog", "video_1g2"}
+
+# Links a DJI drone makes itself
+DJI_LINKS = {"dji_ocusync", "fpv_video_5g"}
+
+
+def _explains(drone: dict, signal_type: str) -> bool:
+    """Whether a Remote ID drone's make accounts for this kind of link."""
+    return "dji" in (drone["make"] or "").lower() and signal_type in DJI_LINKS
+
+
 class MQTTSubscriber:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -298,7 +313,7 @@ class MQTTSubscriber:
                 speed_h, speed_v, heading, status,
                 id_type, ua_type, operator_id,
                 operator_lat, operator_lon, description,
-                has_valid_rid, detection_count, detecting_nodes,
+                has_valid_rid, detection_count, detecting_nodes, active_nodes,
                 make, model, mfr_code, id_source,
                 agl_m, agl_src, height_type, pos_at
             ) VALUES (
@@ -308,7 +323,7 @@ class MQTTSubscriber:
                 $11, $12, $13, $14,
                 $15, $16, $17,
                 $18, $19, $20,
-                $21, 1, ARRAY[$3],
+                $21, 1, ARRAY[$3], ARRAY[$3],
                 $22, $23, $24, $25,
                 $26, $27, $28, to_timestamp($30)
             )
@@ -339,6 +354,12 @@ class MQTTSubscriber:
                 description     = COALESCE($20, drone_tracks.description),
                 has_valid_rid   = $21 OR ($31 AND COALESCE(drone_tracks.operator_id, '') <> ''),
                 identified_as   = NULL,
+                -- This detection is already in the table
+                active_nodes    = ARRAY(
+                    SELECT DISTINCT node_id FROM detections
+                    WHERE drone_id = $1
+                      AND detected_at >  to_timestamp($2) - INTERVAL '60 seconds'
+                      AND detected_at <= to_timestamp($2) + INTERVAL '60 seconds'),
                 detection_count = drone_tracks.detection_count + 1,
                 detecting_nodes = (
                     SELECT ARRAY(
@@ -609,10 +630,14 @@ class MQTTSubscriber:
                 """, contact_id, event.ts)
                 return
 
-            # ── Correlate with Remote ID ──────────────────────────────────
+            active_nodes = await self._nodes_hearing(conn, event, contact_id)
+
+            # ── Compare with Remote ID ────────────────────────────────────
             # A link that classifies as a drone but has no Remote ID track
             # near the detecting node is a likely non-compliant drone.
-            correlated, corr_drone_id = await self._correlate_rf(conn, event)
+            near = await self._rid_drones_near(conn, event)
+            correlated = bool(near)
+            corr_drone_id = near[0]["drone_id"] if near else None
 
             est_lat = event.node_position.lat
             est_lon = event.node_position.lon
@@ -625,13 +650,17 @@ class MQTTSubscriber:
                     center_freq_hz, bandwidth_hz, last_rssi, best_rssi,
                     confidence, hop_rate_hz, detecting_nodes, detection_count,
                     correlated, correlated_drone_id, compliant,
-                    est_lat, est_lon, est_radius_m
+                    est_lat, est_lon, est_radius_m,
+                    active_since, active_nodes,
+                    correlation_reason, correlation_count, correlated_at
                 ) VALUES (
                     $1, to_timestamp($2), to_timestamp($2), $3, $4,
                     $5, $6, $7, $7,
                     $8, $9, ARRAY[$10], 1,
                     $11, $12, $13,
-                    $14, $15, $16
+                    $14, $15, $16,
+                    to_timestamp($2), $17,
+                    $18, $19, to_timestamp($20)
                 )
                 ON CONFLICT (contact_id) DO UPDATE SET
                     last_seen       = to_timestamp($2),
@@ -647,19 +676,31 @@ class MQTTSubscriber:
                     ),
                     detection_count = rf_contacts.detection_count + 1,
                     correlated          = $11,
-                    correlated_drone_id = COALESCE($12, rf_contacts.correlated_drone_id),
+                    correlated_drone_id = $12,
                     compliant           = $13,
                     est_lat         = $14,
                     est_lon         = $15,
-                    est_radius_m    = $16
+                    est_radius_m    = $16,
+                    active_since    = CASE WHEN rf_contacts.last_seen
+                                                > to_timestamp($2) - INTERVAL '120 seconds'
+                                           THEN COALESCE(rf_contacts.active_since, to_timestamp($2))
+                                           ELSE to_timestamp($2) END,
+                    active_nodes        = $17,
+                    correlation_reason  = $18,
+                    correlation_count   = $19,
+                    correlated_at       = to_timestamp($20)
                 RETURNING contact_id, signal_type, band, best_rssi, last_rssi,
-                          detecting_nodes, detection_count, correlated
+                          detecting_nodes, detection_count, correlated, active_nodes,
+                          EXTRACT(EPOCH FROM (last_seen - active_since))::float8 AS active_s
             """,
                 contact_id, event.ts, sig.signal_type, sig.band,
                 sig.center_freq_hz, sig.bandwidth_hz, sig.rssi,
                 sig.confidence, sig.hop_rate_hz, event.node_id,
-                correlated, corr_drone_id, (True if correlated else False),
+                correlated, corr_drone_id, (None if correlated else False),
                 est_lat, est_lon, est_radius,
+                active_nodes,
+                near[0]["reason"] if near else None, len(near) or None,
+                event.ts if near else None,
             )
 
             # ── Score and persist threat ─────────────────────────────────
@@ -674,22 +715,58 @@ class MQTTSubscriber:
             return      # delivered after an outage: history, not a live link
 
         # ── Alerts (outside the DB transaction) ──────────────────────────
-        await self.alert_engine.evaluate_rf(event, contact_id, threat, correlated, corr_drone_id)
+        await self.alert_engine.evaluate_rf(
+            event, contact_id, threat, correlated, corr_drone_id,
+            active_s=contact.get("active_s") or 0.0,
+            explained=any(_explains(d, sig.signal_type) for d in near),
+        )
 
         # ── Broadcast to the packet feed ─────────────────────────────────
         await self.broadcaster.broadcast_rf_detection(
-            event, contact_id, threat, correlated, est_lat, est_lon, est_radius
+            event, contact_id, threat, correlated, corr_drone_id, active_nodes,
+            est_lat, est_lon, est_radius
         )
 
-    async def _correlate_rf(self, conn, event: RFDetectionEvent):
+    async def _nodes_hearing(self, conn, event: RFDetectionEvent, contact_id: str) -> list[str]:
         """
-        Return (correlated: bool, drone_id | None).
+        Nodes that hear matching activity right now, this one included: same
+        signal type and band within a minute, and close enough to be the same
+        transmitter. Each node has its own contact, so this is what tells that
+        several nodes hear a link.
+        """
+        sig = event.signal
+        if sig.signal_type == "wideband_rf":
+            return [event.node_id]      # could be Wi-Fi, which every node has around it
+        rows = await conn.fetch(
+            """SELECT last_node_id, center_freq_hz, est_lat, est_lon
+               FROM (SELECT detecting_nodes[1] AS last_node_id, * FROM rf_contacts) c
+               WHERE last_seen BETWEEN to_timestamp($2) - ($1 || ' seconds')::interval
+                                   AND to_timestamp($2) + ($1 || ' seconds')::interval
+                 AND signal_type = $3 AND band = $4 AND contact_id <> $5""",
+            str(RF_MATCH_WINDOW_S), event.ts, sig.signal_type, sig.band, contact_id,
+        )
+        nodes = {event.node_id}
+        lat, lon = event.node_position.lat, event.node_position.lon
+        for r in rows:
+            if None not in (lat, lon, r["est_lat"], r["est_lon"]) and \
+                    _haversine_m(lat, lon, r["est_lat"], r["est_lon"]) > RF_MATCH_MAX_DISTANCE_M:
+                continue
+            # A video link stays on its channel; a control link hops
+            if sig.signal_type in FIXED_CHANNEL and r["center_freq_hz"] is not None and \
+                    abs(r["center_freq_hz"] - sig.center_freq_hz) > RF_MATCH_CHANNEL_HZ:
+                continue
+            nodes.add(r["last_node_id"])
+        return sorted(n for n in nodes if n)
 
-        Correlated when an active Remote ID track sits within
-        rf_correlation_radius_m of the detecting node inside the time window.
-        One node can't position the emitter, so proximity to the node is the
-        honest test: if a compliant drone is right here, this link is probably
-        it; if nothing is broadcasting RID nearby, the link is dark.
+    async def _rid_drones_near(self, conn, event: RFDetectionEvent) -> list[dict]:
+        """
+        Remote ID drones this link could belong to, closest first, each with
+        `reason`: "nearby" (within rf_correlation_radius_m of the node) or
+        "same_node" (see below).
+
+        One node can't position the emitter, so this is a possible match and
+        not an identity: another drone can be flying near a compliant one. If
+        nothing is broadcasting RID nearby, the link is dark.
 
         When the distance can't be worked out (the drone or the node has no
         current position), a drone this node itself hears counts as nearby.
@@ -698,7 +775,7 @@ class MQTTSubscriber:
         window = getattr(self.settings, "rf_correlation_window_s", 20)
         radius = getattr(self.settings, "rf_correlation_radius_m", 750.0)
         rows = await conn.fetch(
-            """SELECT drone_id, last_node_id,
+            """SELECT drone_id, make, last_node_id,
                       CASE WHEN pos_at > to_timestamp($2) - ($1 || ' seconds')::interval
                            THEN lat END AS lat,
                       lon
@@ -708,19 +785,18 @@ class MQTTSubscriber:
             str(window), event.ts, UNIDENTIFIED,
         )
         nlat, nlon = event.node_position.lat, event.node_position.lon
-        best = None
-        best_d = radius
+        near = []
         for r in rows:
             if nlat is not None and r["lat"] is not None:
-                d = _haversine_m(nlat, nlon, r["lat"], r["lon"])
+                d, reason = _haversine_m(nlat, nlon, r["lat"], r["lon"]), "nearby"
             elif r.get("last_node_id") == event.node_id:
-                d = radius
+                d, reason = radius, "same_node"
             else:
                 continue
-            if d <= best_d:
-                best_d = d
-                best = r["drone_id"]
-        return (best is not None), best
+            if d <= radius:
+                near.append({"drone_id": r["drone_id"], "make": r.get("make"),
+                             "distance_m": d, "reason": reason})
+        return sorted(near, key=lambda n: n["distance_m"])
 
     def get_detection_rate(self) -> float:
         """Detections per minute over last 5 minutes."""

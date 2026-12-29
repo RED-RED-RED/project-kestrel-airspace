@@ -147,5 +147,5 @@ async def test_rf_correlation(sub, track, node_pos, match):
     e = RFDetectionEvent(v=2, node_id="KN-01", node_position=node_pos, ts=time.time(),
                          signal={"signal_type": "elrs_2g", "band": "2g4", "rssi": -50,
                                  "center_freq_hz": 2.44e9, "confidence": 0.9})
-    correlated, _ = await sub._correlate_rf(sub.conn, e)
-    assert correlated is match
+    near = await sub._rid_drones_near(sub.conn, e)
+    assert bool(near) is match

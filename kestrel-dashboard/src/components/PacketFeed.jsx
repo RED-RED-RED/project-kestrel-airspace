@@ -152,7 +152,7 @@ export default function PacketFeed() {
                     {pkt.confidence != null && `conf=${Math.round(pkt.confidence*100)}%`}
                     {' '}
                     {pkt.correlated
-                      ? <span className="pf-ok">[RID ok]</span>
+                      ? <span className="pf-ok">[RID nearby]</span>
                       : (pkt.threat_score ?? 0) >= 40
                         ? <span className="pf-dark">[NO RID]</span>
                         : <span className="pf-dark-low">[no RID]</span>}
