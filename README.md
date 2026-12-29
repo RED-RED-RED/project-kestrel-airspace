@@ -591,7 +591,7 @@ GET  /api/flights/rf-contacts           No-RID / RF-only contacts over a range
 | `node_offline` | MEDIUM | Node disconnected from the broker, or no heartbeat for `node_offline_after_s` (default 5 min). Can be switched off in Settings |
 | `radio_down` | MEDIUM | One radio on an online node reported down for `radio_down_after_s` (default 2 min). Can be switched off in Settings |
 | `rf_no_rid` | HIGH / MEDIUM | SDR-classified drone link (2.4 / 5.8 GHz) with no Remote ID drone nearby. 900/433 MHz links need a second node that hears the same type of link within a minute |
-| `rf_uncertain` | LOW | Drone-like link that lasted a minute, but is either a 900/433 MHz link heard by one node, or near a Remote ID drone whose make doesn't account for it. Once until it has been away for `alert_returning_drone_after_s` |
+| `rf_uncertain` | MEDIUM | Drone-like link that lasted a minute, but is either a 900/433 MHz link heard by one node, or near a Remote ID drone whose make doesn't account for it. Once until it has been away for `alert_returning_drone_after_s` |
 
 ### WebSocket
 

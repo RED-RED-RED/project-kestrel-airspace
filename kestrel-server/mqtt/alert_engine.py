@@ -88,8 +88,8 @@ NO_POSITION_GAP_S = 60.0
 UNIDENTIFIED_ALERT_INTERVAL_S = 600.0
 
 # A radio link that is probably from a drone but can't be told from other
-# causes is listed (low, no push) once it has lasted this long, and again after
-# it has been away for as long as a returning drone.
+# causes alerts (medium) once it has lasted this long, and again after it has
+# been away for as long as a returning drone.
 UNCERTAIN_LINK_AFTER_S = 60.0
 
 
@@ -108,7 +108,7 @@ class AlertEngine:
         # 1 medium, 2 high), and (node_id, level) → time of the last alert
         self._unidentified: dict[str, int] = {}
         self._unidentified_sent: dict[tuple[str, int], float] = {}
-        # Uncertain RF links already listed: contact_id → last heard
+        # Uncertain RF links already alerted: contact_id → last heard
         self._uncertain_rf: dict[str, float] = {}
 
     def _cleanup_dedup(self) -> None:
@@ -452,7 +452,7 @@ class AlertEngine:
         control or video link but nothing nearby is broadcasting Remote ID. That
         is the non-compliant-drone case this system exists to surface.
 
-        Two cases are only listed, as "rf_uncertain": a control link in the
+        Two less certain cases alert as "rf_uncertain", at medium: a control link in the
         crowded 900/433 MHz bands that one node hears, and a link near a Remote
         ID drone whose make doesn't account for it (`explained`), which could
         be a second drone. `active_s` is how long the link has been active.
@@ -502,7 +502,7 @@ class AlertEngine:
                    f"{corr_drone_id} sends Remote ID nearby and may be the source, "
                    f"but it could be a second drone.")
             await self._emit({
-                "level": "low",
+                "level": "medium",
                 "category": "rf_uncertain",
                 "title": f"Possible drone link — {sig.signal_type} @ {sig.band}",
                 "description": (

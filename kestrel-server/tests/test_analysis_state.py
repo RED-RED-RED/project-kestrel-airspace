@@ -193,10 +193,10 @@ def test_what_a_make_explains(make, signal, explained):
     assert _explains({"make": make}, signal) is explained
 
 
-# ── Uncertain links are listed ───────────────────────────────────────────────
+# ── Uncertain links alert too ───────────────────────────────────────────────
 
 @pytest.fixture
-def listed():
+def heard():
     eng, sent = AlertEngine(Settings()), []
 
     async def emit(a):
@@ -215,26 +215,26 @@ def listed():
     return hear
 
 
-LOW = [("rf_uncertain", "low")]
+UNCERTAIN = [("rf_uncertain", "medium")]
 
 
-async def test_lasting_900_mhz_link_is_listed_once_per_visit(listed):
-    assert await listed(rf(), active_s=20) == []
-    assert await listed(rf()) == LOW
-    assert await listed(rf(), t=800) == []
-    assert await listed(rf(), t=1600) == []           # still there
-    assert await listed(rf(), t=2600) == LOW          # back after 15 minutes
+async def test_lasting_900_mhz_link_alerts_once_per_visit(heard):
+    assert await heard(rf(), active_s=20) == []
+    assert await heard(rf()) == UNCERTAIN
+    assert await heard(rf(), t=800) == []
+    assert await heard(rf(), t=1600) == []           # still there
+    assert await heard(rf(), t=2600) == UNCERTAIN          # back after 15 minutes
 
 
-async def test_link_near_a_compliant_drone(listed):
+async def test_link_near_a_compliant_drone(heard):
     link = rf("elrs_2g", "2g4", 2_440_000_000)
-    assert await listed(link, correlated=True, explained=True) == []
-    assert await listed(link, correlated=True) == LOW
+    assert await heard(link, correlated=True, explained=True) == []
+    assert await heard(link, correlated=True) == UNCERTAIN
 
 
-async def test_likely_meters_are_not_listed(listed):
-    assert await listed(rf("lora_900")) == []
+async def test_likely_meters_do_not_alert(heard):
+    assert await heard(rf("lora_900")) == []
 
 
-async def test_dark_24_ghz_link_still_alerts_as_before(listed):
-    assert [c for c, _ in await listed(rf("elrs_2g", "2g4", 2_440_000_000), active_s=0)] == ["rf_no_rid"]
+async def test_dark_24_ghz_link_still_alerts_as_before(heard):
+    assert [c for c, _ in await heard(rf("elrs_2g", "2g4", 2_440_000_000), active_s=0)] == ["rf_no_rid"]
