@@ -70,7 +70,7 @@ const css = `
 .tp-rf-dark { color: var(--threat-high); font-weight: 600; }
 .tp-rf-dark-low { color: var(--muted); font-weight: 500; }
 .tp-stat-sub { font-size: 0.6em; color: var(--muted); font-weight: 500; margin-left: 4px; vertical-align: middle; }
-.tp-rf-ok   { color: var(--threat-low); }
+.tp-rf-ok   { color: var(--threat-low); white-space: nowrap; }
 .tp-rf-score { text-align: right; font-weight: 700; }
 .tp-dismiss {
   background: none; border: none; color: var(--muted); cursor: pointer;

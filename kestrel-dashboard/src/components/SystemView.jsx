@@ -208,6 +208,7 @@ export default function SystemView() {
                 ) : (
                   <span className="sv-sats" style={{ color: gps.fix ? colors.threatLow : 'var(--muted)' }}>
                     GPS {gps.fix ? 'fix' : 'no fix'} · {gpsSignal(gps)}
+                    {liveNodes[n]?.location_source === 'manual' && ' · location set by hand'}
                   </span>
                 )}
               </div>

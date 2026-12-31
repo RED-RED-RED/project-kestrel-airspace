@@ -169,6 +169,8 @@ Any 64-bit Linux machine with Docker. The stack (TimescaleDB + Mosquitto + FastA
 
 **u-blox NEO-M9N (USB, recommended)** — plug into any Pi USB port. The driver creates `/dev/ttyACM0`; the deploy script adds a udev rule so it also appears at the stable symlink `/dev/ttyGPS`. No UART configuration or serial console changes are needed. The GPS daemon auto-detects the port at startup, initialises the receiver via UBX binary protocol, and runs a **survey-in** (10 min minimum / 3 m accuracy target) to pin the node's precise position. Once the survey completes, `survey_complete` is set in the nodes table and that node receives a **3× weight multiplier** in the WLS trilateration solver. The NEO-M9N also reports hardware **jamming** and **spoofing** state via `UBX-NAV-STATUS`; critical/warning states trigger a `gps_jamming` alert on the server.
 
+**No GPS signal (indoors, portable)** — in **System → Settings → Node location**, switch the node to **Set by hand** and paste its coordinates from a map app. The server then uses that location for everything the node reports: the map, low-aircraft alerts, RF contacts and MLAT. It takes effect at once, survives restarts, and needs nothing on the node. Switch back to **Node GPS** when the node can see the sky again, and remember to update a hand-set location when you move the node. The elevation is used for estimated heights; map elevations are above sea level while a u-blox reports height above the ellipsoid, so estimates can be off by about that difference (~27 m in eastern Nebraska, reading low).
+
 **u-blox NEO-M8N (UART, legacy)** — connect to Pi UART (`/dev/ttyAMA0`). Pass `--gps-mode uart` to the deploy script; it enables the UART in `/boot/firmware/config.txt` and disables the serial console. **A reboot is required** after this setup. The NEO-M8N does not support UBX survey-in or hardware jamming/spoofing detection.
 
 **SDR frequency coverage** — the RTL-SDR Blog V4 reaches ~1.766 GHz, so on an RTL-SDR the scanner covers **433 / 900 MHz and 1.2 GHz** only; 2.4 and 5.8 GHz are above the tuner and are skipped automatically. A **HackRF** (1 MHz – 6 GHz) is supported for full coverage, including 2.4 GHz OcuSync/ELRS and 5.8 GHz FPV video — deploy the node with `--enable-hackrf` (installs libhackrf and SoapySDR and enables its `sdrs:` entry). The RTL-SDR and HackRF run side by side, each sweeping its own bands. The classifier is **receive-only**; the HackRF's transmit path is never used (jamming is illegal for non-federal operators). Classifier thresholds are first-order and meant to be field-calibrated against a known transmitter (e.g. a RadioMaster ELRS radio).
@@ -453,21 +455,25 @@ KESTREL connects to the KESTREL Server via WebSocket (`/ws`) and receives a full
 | **Threats** | Full-width panel with animated 0–100 score gauges, 8-factor breakdown bars, MLAT position detail, spoof confidence meter, and an "RF / No RID" strip. Live drones show solid; stale ones (>2 min) are dimmed. |
 | **Packet Feed** | Detection stream pre-seeded with the last 150 detections on load, then live via WebSocket. Includes SDR-classified RF links with RID / no-RID tags. |
 | **Flights** | Historical sorties — detections grouped into flights (new flight after a >5 min gap). Filterable by the last 6 hours up to a year, all history or your own dates; older flights load in pages. Nothing deletes flight history, and the view shows how much space it uses. The selected flight shows its path, operator location, detecting nodes, altitude/speed profile, a time-scrub replay, and GPX/KML/CSV export. No-RID / RF-only contacts are listed separately. |
-| **System** | Live status cards for every node and the server (CPU/mem/disk, temp, uptime, GPS sats, DB/MQTT), each node with its **Radios** table: every radio's state, live rates and the reason if something's wrong. Historical charts (1h–7d range, ~7-day retention) with warning bands. The **Settings** tab holds the live-editable alert thresholds, including returning drones, node offline / radio down timing and the low-aircraft advisory. |
+| **System** | Live status cards for every node and the server (CPU/mem/disk, temp, uptime, GPS sats, DB/MQTT), each node with its **Radios** table: every radio's state, live rates and the reason if something's wrong. Historical charts (1h–7d range, ~7-day retention) with warning bands. The **Settings** tab holds the live-editable alert thresholds, including returning drones, node offline / radio down timing and the low-aircraft advisory, and each node's location (its GPS, or set by hand). |
 
 ![Threats view: score gauges, factor breakdown and MLAT detail](docs/screenshot-threats.png)
 
 ![System view: per-node health cards with the Radios table](docs/screenshot-system.png)
 
+### Top bar
+
+The connection indicator shows **Live** with the time since the last update. It turns red and reads **Stale** when no update has arrived for 5 seconds, for example because the server's database is down while the server itself still answers: the map and lists then show old data, and the map says **Not live**. **Not updating: …** names other data that has stopped loading (threat scores, server health, packet history). Threat scores and MLAT positions older than 30 seconds are removed rather than shown as current.
+
 ### Sidebar
 
-- **KESTREL nodes** — each node with status dot, CPU %, GPS fix, and one chip per radio (2.4, 5, BT, LR, SDR, ADS-B, GPS): green running, amber degraded, red down; hover for the reason. Nodes on older code show the coarse WiFi / BT5 / SDR chips.
+- **KESTREL nodes** — each node with status dot, CPU %, GPS fix (or **Set by hand**), and one chip per radio (2.4, 5, BT, LR, SDR, ADS-B, GPS): green running, amber degraded, red down; hover for the reason. Nodes on older code show the coarse WiFi / BT5 / SDR chips.
 - **Node Health** — CPU/MEM/DISK mini-bars and temperature (imperial or metric) for the selected node.
 - **Server Health** — CPU/MEM/DISK bars and DB/MQTT status dots for the KESTREL Server, polled every 10 seconds from `/health`.
 
 ### Active Alerts
 
-Alerts can be dismissed individually (× button, visible on hover) or all at once with **Dismiss All**. Dismissal calls `POST /api/alerts/{id}/acknowledge` and removes the alert from the feed immediately.
+Alerts can be dismissed individually (× button, visible on hover) or all at once with **Dismiss All**. Dismissal calls `POST /api/alerts/{id}/acknowledge`; the alert is greyed out until the server confirms, then leaves the feed. If the server can't be reached or reports an error, the alert stays and a message says why.
 
 ### Map overlays
 
@@ -554,6 +560,7 @@ POST /api/system/rid-identity/rebuild   Rebuild it from the FAA DoC API
 POST /api/system/rid-identity/import    Import a prefix CSV
 GET  /api/settings                      Live-editable settings + read-only values
 PUT  /api/settings                      Change settings (applied immediately)
+PUT  /api/nodes/{id}/location           Use the node's GPS, or a location set by hand
 GET  /api/registry                      Every drone seen, with category and notes
 GET  /api/registry/categories           Category ladder
 GET  /api/registry/{id}                 One drone
@@ -668,7 +675,7 @@ journalctl -u kestrel-node -n 100 --no-pager | grep -iE "warn|error|not found|Sc
 | `no frames received in the last minute` | Adapter open but deaf: check `iw dev` shows `type monitor`, and `iw reg get` shows your country (not `00`) |
 | `No RTL-SDR with serial '...'. Connected serials: ...` | Set the serial with `rtl_eeprom`, then unplug and replug. See [docs/adsb.md](docs/adsb.md#multiple-rtl-sdrs-pin-them-by-serial) |
 | `Long Range (Coded PHY) unsupported by dongle firmware` | Flash the nRF52840 with [the KESTREL firmware](kestrel-node/firmware/nrf52840-hci-usb/README.md) |
-| GPS `no fix` | Needs sky view. Normal indoors. While moving the antenna, watch **System**: `heard` and `best … dB-Hz` update every 10 s even without a fix. A fix needs at least 4 satellites, usually at about 30 dB-Hz or better |
+| GPS `no fix` | Needs sky view. Normal indoors: set the node's location by hand in **System → Settings → Node location**. While moving the antenna, watch **System**: `heard` and `best … dB-Hz` update every 10 s even without a fix. A fix needs at least 4 satellites, usually at about 30 dB-Hz or better |
 | ADS-B `dump1090 unreachable` | dump1090-fa not running, or it can't find its dongle: `journalctl -u dump1090-fa` |
 
 More ADS-B and RTL-SDR cases (claim errors, 404s, line of sight, the Blog V4 on Bookworm) are in [docs/adsb.md](docs/adsb.md#troubleshooting).
@@ -708,6 +715,9 @@ make test-node     # RID parser, GPS, Wi-Fi NAN, Bluetooth HCI, SDR, ADS-B, radi
 make test-server   # alerts, trilateration, threat scoring, RF pipeline, flights, settings, radio status
 make test-cal      # calibration engine, collector, config writer
 
+# Dashboard: live data, stale data, dismissing alerts, reconnecting (npm install first)
+cd kestrel-dashboard && npm test
+
 # Start server
 make server-up && make server-logs
 
@@ -724,11 +734,12 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and workflow.
 | Suite | Covers | Tests |
 |---|---|---|
 | KESTREL-NODE | Remote ID parser + wire formats, GPS (UBX, survey-in, jamming, altitude, signal strength), Wi-Fi NAN, Bluetooth HCI, SDR classifier + scanner, ADS-B, settings, MQTT fallback, radio health, unknown and expired values | 305 |
-| KESTREL Server | Alert engine, AGL, low-aircraft advisory, trilateration + threat scoring, RF pipeline, flights, registry, Remote ID identity, settings, node watchdog, radio status, notifier, aircraft feed, API key, late and unknown values | 310 |
+| KESTREL Server | Alert engine, AGL, low-aircraft advisory, trilateration + threat scoring, RF pipeline, flights, registry, Remote ID identity, settings, node watchdog, radio status, notifier, aircraft feed, API key, late and unknown values, node location set by hand | 337 |
 | Calibration | Engine, collector, config writer | 31 |
-| **Total** | | **646** |
+| Dashboard | Stale and failing data, dismissing alerts, reconnecting, reading pasted coordinates | 19 |
+| **Total** | | **692** |
 
-CI runs all three suites plus the dashboard build on every push.
+CI runs the node, server and calibration suites plus the dashboard build on every push.
 
 ---
 

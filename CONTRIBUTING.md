@@ -45,6 +45,8 @@ make test          # everything (each suite runs from its own folder, like CI)
 make test-node     # node: RID parser, GPS, Wi-Fi NAN, Bluetooth, SDR, ADS-B, radio health
 make test-server   # server: alerts, trilateration, threat scoring, RF, flights, settings
 make test-cal      # calibration engine, collector, config writer
+
+cd kestrel-dashboard && npm test   # dashboard: live data, stale data, dismissing alerts, reconnecting
 ```
 
 ## Pull request checklist

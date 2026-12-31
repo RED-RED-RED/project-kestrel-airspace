@@ -57,6 +57,10 @@ async def lifespan(app: FastAPI):
     from core.runtime_settings import load_overrides
     await load_overrides()
 
+    # Node locations set by hand, before any node message is handled
+    from core import node_location
+    await node_location.load()
+
     # Seed + load the Remote ID make/model reference (CTA-2063-A identity)
     from analysis import rid_identity
     await rid_identity.seed_if_empty()

@@ -30,7 +30,7 @@ from analysis.trilateration import (ESTIMATE_MAX_AGE_S, NodeObservation, Trilate
                                     TrilaterationResult)
 from analysis.threat_scoring import HIGH_THRESHOLD, ThreatScorer, ThreatFactors
 from analysis.unidentified import ID_TYPE, is_unidentified
-from core import runtime_settings as rt
+from core import node_location, runtime_settings as rt
 from core.config import Settings
 from models.schemas import DetectionEvent
 
@@ -93,6 +93,8 @@ class AnalysisPipeline:
             "SELECT survey_complete FROM nodes WHERE node_id = $1", event.node_id
         )
         survey_complete = bool(node_row["survey_complete"]) if node_row else False
+        if node_location.manual(event.node_id):
+            survey_complete = False     # the survey was of the GPS position
 
         # Ranging needs a real signal strength and a node that knows where it is
         mlat: Optional[TrilaterationResult] = None

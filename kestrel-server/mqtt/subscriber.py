@@ -27,7 +27,7 @@ from db.database import get_pool
 from models.schemas import DetectionEvent, NodeHeartbeat, RFDetectionEvent, AircraftReport
 from core.aircraft_store import aircraft_store
 from core.radio_watch import radio_watch
-from core import runtime_settings as rt
+from core import node_location, runtime_settings as rt
 from analysis.agl import resolve_drone_agl, resolve_aircraft_agl_ft
 from analysis import rid_identity
 from analysis.unidentified import ID_TYPE as UNIDENTIFIED, Identifier, is_unidentified
@@ -172,6 +172,8 @@ class MQTTSubscriber:
         msg_type = parts[2]
         if "ts" in payload:
             payload["ts"] = _observed_at(payload, time.time())
+        if msg_type in ("detection", "rf_event", "rf_detection", "aircraft"):
+            node_location.apply_to_message(payload)
 
         if msg_type == "detection":
             await self._handle_detection(payload)
@@ -496,6 +498,11 @@ class MQTTSubscriber:
 
         if time.time() - hb.ts > LIVE_MAX_AGE_S:
             return      # replayed after an outage: history only
+
+        # The nodes table keeps the GPS position; everything live uses the one in use
+        if loc := node_location.manual(hb.node_id):
+            hb.gps.update(loc)
+            payload["gps"] = {**payload["gps"], **loc}
 
         # Fire GPS jamming alert if needed
         await self.alert_engine.evaluate_heartbeat(hb)

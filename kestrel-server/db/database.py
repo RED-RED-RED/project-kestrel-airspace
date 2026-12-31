@@ -429,6 +429,18 @@ async def _create_schema(pool: Pool):
             );
         """)
 
+        # ---- node locations set by hand (core/node_location.py) ----
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS node_locations (
+                node_id    TEXT PRIMARY KEY,
+                manual     BOOLEAN NOT NULL,     -- FALSE: use the node's GPS
+                lat        DOUBLE PRECISION NOT NULL,
+                lon        DOUBLE PRECISION NOT NULL,
+                alt        DOUBLE PRECISION,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+        """)
+
         # ---- node_health time-series (health history for the System tab) ----
         # One row per heartbeat per node, plus periodic rows for the server
         # itself (node_id = '__server__'). temp_c/satellites/gps_fix are node-

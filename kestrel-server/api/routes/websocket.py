@@ -24,7 +24,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from core import auth
 from core.config import get_settings
-from core import runtime_settings as rt
+from core import node_location, runtime_settings as rt
 from core.aircraft_store import aircraft_store
 from db.database import get_pool
 from mqtt.ws_broadcaster import get_manager
@@ -186,7 +186,7 @@ async def _build_live_state() -> dict:
 
     return {
         "drones":         [_row_to_dict(r) for r in drone_rows],
-        "nodes":          [_row_to_dict(r) for r in node_rows],
+        "nodes":          [node_location.apply_to_row(_row_to_dict(r)) for r in node_rows],
         "recent_alerts":  [_row_to_dict(r) for r in alert_rows],
         "rf_contacts":    [_row_to_dict(r) for r in rf_rows],
         "aircraft":       aircraft_store.current(),

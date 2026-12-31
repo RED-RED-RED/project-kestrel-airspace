@@ -6,6 +6,11 @@ const WS_URL = (window.location.protocol === 'https:' ? 'wss://' : 'ws://')
   + window.location.host + '/ws'
 const WS_UNAUTHORIZED = 4401      // same code as the server's websocket.py
 
+const STALE_AFTER_S    = 5        // the server sends the live picture twice a second
+const THREAT_EXPIRE_S  = 30       // drop polled scores and estimates older than this
+const REQUEST_LIMIT_MS = 10000    // give up on a request the server never answers
+const RESEED_MS        = 10000    // retry loading the packet history
+
 // ── Threat helpers ─────────────────────────────────────────────────────────
 export const threatColor = (score) => {
   if (score == null) return 'var(--text-muted)'
@@ -37,6 +42,21 @@ export const FACTOR_LABELS = {
   no_description:       { label: 'No Self-ID',         weight:  3 },
 }
 
+// Feeds outside the live connection, as the top bar names them
+const FEED_LABELS = { threats: 'Threat scores', health: 'Server health', packets: 'Packet history' }
+
+const limited = () => ({ signal: AbortSignal.timeout(REQUEST_LIMIT_MS) })
+
+// Returns null once the server confirms, else what went wrong ('' for a refused
+// key, which brings up the key prompt instead).
+async function postAck(url) {
+  try {
+    const res = await apiFetch(url, { method: 'POST', ...limited() })
+    if (res.ok) return null
+    return res.status === 401 ? '' : `the server reported an error (${res.status}).`
+  } catch { return 'no answer from the server.' }
+}
+
 export const useStore = create((set, get) => ({
   imperial: true,
   toggleUnits: () => set(s => ({ imperial: !s.imperial })),
@@ -55,14 +75,22 @@ export const useStore = create((set, get) => ({
   rfContacts:    {},      // contact_id → RFContact (SDR-classified links)
   aircraft:      [],      // crewed aircraft (ADS-B), list from server, ~1 Hz, TTL'd
   detectionRate: 0,
-  lastStateTs:   null,
+  lastStateAt:   null,    // when the last live state arrived, by this browser's clock
+  feedFails:     {},      // feed → failed requests in a row (see FEED_LABELS)
   liveActiveS:   120,     // age (s) under which a contact is "live"; older = stale/dimmed
   dismissed:     {},      // id → true: manually hidden from the live map until it drops out
+
+  // ── Alert acknowledgment ────────────────────────────────────────────────
+  acking:        {},      // alert id → true: sent, no answer yet
+  ackingAll:     false,
+  acked:         {},      // alert id → true: confirmed, but a live state on its way may still list it
+  ackError:      '',
 
   // ── Threat / MLAT (polled from REST, merged into drones) ────────────────
   threatData:    {},      // drone_id → { threat_score, threat_level, threat_factors,
                           //              mlat_lat, mlat_lon, mlat_radius_m,
                           //              mlat_mismatch_m, spoof_confidence }
+  threatAt:      null,    // when threatData arrived
   _threatPollTimer: null,
 
   // ── Server health (polled from /health) ─────────────────────────────────
@@ -95,10 +123,10 @@ export const useStore = create((set, get) => ({
         set({ wsStatus: 'connected', wsRetries: 0, authNeeded: false, authError: '' })
         get()._startThreatPoll()
         get()._startHealthPoll()
-        get()._seedPacketFeed()
+        get()._seedPacketFeed(ws)
       }
       try { get()._handleMessage(JSON.parse(e.data)) }
-      catch {}
+      catch (err) { console.error('Live message not applied', err) }   // the top bar turns stale
     }
     ws.onclose = (e) => {
       set({ wsStatus: 'disconnected', _ws: null })
@@ -128,12 +156,6 @@ export const useStore = create((set, get) => ({
     get()._ws?.close()
   },
 
-  disconnect() {
-    get()._ws?.close()
-    get()._stopThreatPoll()
-    set({ wsStatus: 'disconnected', _ws: null })
-  },
-
   _handleMessage(msg) {
     switch (msg.type) {
       case 'live_state':    return get()._applyLiveState(msg.payload)
@@ -146,7 +168,8 @@ export const useStore = create((set, get) => ({
 
   _applyLiveState(payload) {
     const drones = {}
-    const td = get().threatData
+    // Scores the poll can no longer refresh must not pass for current ones
+    const td = Date.now() - get().threatAt < THREAT_EXPIRE_S * 1000 ? get().threatData : {}
     for (const d of payload.drones || []) {
       drones[d.drone_id] = { ...d, ...(td[d.drone_id] || {}) }
     }
@@ -165,12 +188,17 @@ export const useStore = create((set, get) => ({
       if (present.has(id)) dismissed[id] = true
     }
 
-    set({ drones, nodes, rfContacts, dismissed,
+    // An acknowledged alert can still be in a live state that was already on its way
+    const listed = payload.recent_alerts || []
+    const acked = {}
+    for (const a of listed) if (get().acked[a.id]) acked[a.id] = true
+
+    set({ drones, nodes, rfContacts, dismissed, acked,
           aircraft: payload.aircraft || [],
-          alerts: payload.recent_alerts || [],
+          alerts: listed.filter(a => !acked[a.id]),
           detectionRate: payload.detection_rate || 0,
           liveActiveS: payload.live_active_s ?? get().liveActiveS,
-          lastStateTs: payload.ts })
+          lastStateAt: Date.now() })
   },
 
   // Hide a drone or RF contact from the live map/lists until it drops out of
@@ -242,13 +270,20 @@ export const useStore = create((set, get) => ({
     }))
   },
 
+  // Count failed requests per feed, so the top bar can name the ones not updating
+  _feedResult(feed, ok) {
+    const n = get().feedFails[feed] || 0
+    if (ok && !n) return
+    set(s => ({ feedFails: { ...s.feedFails, [feed]: ok ? 0 : n + 1 } }))
+  },
+
   // ── Threat polling ───────────────────────────────────────────────────────
   _startThreatPoll() {
     get()._stopThreatPoll()
     const tick = async () => {
       try {
-        const res = await apiFetch('/api/analysis/threats?limit=100')
-        if (!res.ok) return
+        const res = await apiFetch('/api/analysis/threats?limit=100', limited())
+        if (!res.ok) return get()._feedResult('threats', false)
         const rows = await res.json()
         const td = {}
         for (const r of rows) {
@@ -266,7 +301,8 @@ export const useStore = create((set, get) => ({
             mlat_quality:     r.mlat_quality,
           }
         }
-        set({ threatData: td })
+        set({ threatData: td, threatAt: Date.now() })
+        get()._feedResult('threats', true)
         // Merge into existing drones map
         set(s => {
           const drones = { ...s.drones }
@@ -275,7 +311,7 @@ export const useStore = create((set, get) => ({
           }
           return { drones }
         })
-      } catch {}
+      } catch { get()._feedResult('threats', false) }
     }
     tick()
     const timer = setInterval(tick, 3000)   // poll every 3 s
@@ -292,9 +328,10 @@ export const useStore = create((set, get) => ({
     get()._stopHealthPoll()
     const tick = async () => {
       try {
-        const res = await fetch('/health')
+        const res = await fetch('/health', limited())
         if (res.ok) set({ serverHealth: await res.json() })
-      } catch {}
+        get()._feedResult('health', res.ok)
+      } catch { get()._feedResult('health', false) }
     }
     tick()
     set({ _healthPollTimer: setInterval(tick, 10000) })
@@ -305,10 +342,11 @@ export const useStore = create((set, get) => ({
   },
 
   // ── Seed packet feed from DB on connect ─────────────────────────────────
-  async _seedPacketFeed() {
+  async _seedPacketFeed(ws) {
+    get()._seedRfContacts()
     try {
-      const res = await apiFetch('/api/detections?limit=150')
-      if (!res.ok) return
+      const res = await apiFetch('/api/detections?limit=150', limited())
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const rows = await res.json()
       const packets = rows.map(r => ({
         ts:        new Date(r.detected_at).getTime() / 1000,
@@ -322,11 +360,22 @@ export const useStore = create((set, get) => ({
         speed_h:   r.speed_h,
         status:    r.status,
       }))
+      // Rows that came in live meanwhile are in the history too, except RF ones
+      const newest = packets[0]?.ts ?? 0
       set(s => ({
-        recentPackets: [...packets, ...s.recentPackets].slice(0, 150)
+        recentPackets: [...s.recentPackets.filter(p => p.kind === 'rf' || p.ts > newest), ...packets]
+          .sort((a, b) => b.ts - a.ts).slice(0, 150)
       }))
-    } catch {}
-    // Seed RF contacts so the RF layer isn't empty until the first live_state.
+      get()._feedResult('packets', true)
+    } catch {
+      get()._feedResult('packets', false)
+      setTimeout(() => { if (get()._ws === ws) get()._seedPacketFeed(ws) }, RESEED_MS)
+    }
+  },
+
+  // Seed RF contacts so the RF layer isn't empty until the first live_state,
+  // which also makes up for a failure here.
+  async _seedRfContacts() {
     try {
       const res = await apiFetch('/api/rf/contacts?active_only=true&limit=200')
       if (res.ok) {
@@ -340,16 +389,36 @@ export const useStore = create((set, get) => ({
 
   // ── Alert actions ────────────────────────────────────────────────────────
   async acknowledgeAlert(id) {
-    // Optimistic update. If the alert points at an RF contact (ref_id), also
-    // hide that contact's map point so acknowledging clears the clutter.
-    const alert = get().alerts.find(a => a.id === id)
-    set(s => ({ alerts: s.alerts.map(a => a.id === id ? { ...a, acknowledged: true } : a) }))
-    if (alert?.ref_id) get().dismissContact(alert.ref_id)
-    try { await apiFetch(`/api/alerts/${id}/acknowledge`, { method: 'POST' }) } catch {}
+    // The alert stays listed until the server confirms. If it points at an RF
+    // contact (ref_id), that contact's map point is then hidden too, so
+    // acknowledging clears the clutter.
+    if (get().acking[id]) return
+    const refId = get().alerts.find(a => a.id === id)?.ref_id
+    set(s => ({ acking: { ...s.acking, [id]: true }, ackError: '' }))
+    const problem = await postAck(`/api/alerts/${id}/acknowledge`)
+    set(s => {
+      const { [id]: _, ...acking } = s.acking
+      return { acking }
+    })
+    if (problem == null) {
+      get()._confirmAcked([id])
+      if (refId) get().dismissContact(refId)
+    } else if (problem) set({ ackError: `Alert not dismissed: ${problem}` })
   },
   async acknowledgeAll() {
-    set(s => ({ alerts: s.alerts.map(a => ({ ...a, acknowledged: true })) }))
-    try { await apiFetch('/api/alerts/acknowledge-all', { method: 'POST' }) } catch {}
+    if (get().ackingAll) return
+    const ids = get().alerts.map(a => a.id)
+    set({ ackingAll: true, ackError: '' })
+    const problem = await postAck('/api/alerts/acknowledge-all')
+    set({ ackingAll: false })
+    if (problem == null) get()._confirmAcked(ids)
+    else if (problem) set({ ackError: `Alerts not dismissed: ${problem}` })
+  },
+  clearAckError() { set({ ackError: '' }) },
+
+  _confirmAcked(ids) {
+    const done = Object.fromEntries(ids.map(id => [id, true]))
+    set(s => ({ acked: { ...s.acked, ...done }, alerts: s.alerts.filter(a => !done[a.id]) }))
   },
 
   // ── UI actions ───────────────────────────────────────────────────────────
@@ -365,6 +434,23 @@ export const useStore = create((set, get) => ({
 onDenied(() => useStore.getState()._ws?.close())
 
 // ── Selectors ──────────────────────────────────────────────────────────────
+
+const fmtAge = s => s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`
+
+// What the top bar says about the live picture. An open connection isn't enough:
+// the server can be reachable while its database is not.
+export function linkState({ wsStatus, lastStateAt }, now) {
+  const age = lastStateAt == null ? null : Math.max(0, Math.floor((now - lastStateAt) / 1000))
+  const status = wsStatus !== 'connected' ? wsStatus
+    : age == null || age >= STALE_AFTER_S ? 'stale' : 'live'
+  return { status, age: age == null ? '' : fmtAge(age) }
+}
+
+// Two failures in a row: a single missed request isn't worth a warning.
+// The packet history is loaded once, so there the first one counts.
+export const failingFeeds = feedFails =>
+  Object.keys(FEED_LABELS).filter(f => (feedFails[f] || 0) >= (f === 'packets' ? 1 : 2))
+    .map(f => FEED_LABELS[f])
 
 export const selectActiveDrones = s =>
   Object.values(s.drones)

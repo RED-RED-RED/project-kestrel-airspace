@@ -250,7 +250,7 @@ export default function Sidebar() {
                   <span style={{color:'var(--muted)'}}>
                     {node.cpu_pct != null ? `CPU ${node.cpu_pct.toFixed(0)}%` : '—'}
                   </span>
-                  <span>{node.gps_fix ? '⌖ GPS' : '⌖ NO FIX'}</span>
+                  <span>{node.location_source === 'manual' ? '⌖ SET BY HAND' : node.gps_fix ? '⌖ GPS' : '⌖ NO FIX'}</span>
                 </div>
                 <RadioChips node={node} />
               </div>

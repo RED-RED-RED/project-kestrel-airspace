@@ -1,6 +1,7 @@
 // src/components/Topbar.jsx
 import { useEffect, useState } from 'react'
-import { useStore, selectActiveDrones, selectOpenAlerts, useUnits, useToggleUnits } from '../store/useStore'
+import { useLink } from '../useLink'
+import { useStore, failingFeeds, selectActiveDrones, selectOpenAlerts, useUnits, useToggleUnits } from '../store/useStore'
 
 const css = `
 .cmd {
@@ -54,10 +55,16 @@ const css = `
   text-transform: uppercase; color: var(--text-secondary);
 }
 .cmd-link .d { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-.cmd-link.connected .d { background: var(--signal); box-shadow: 0 0 6px var(--signal); }
+.cmd-link.live .d { background: var(--signal); box-shadow: 0 0 6px var(--signal); }
 .cmd-link.connecting .d { background: var(--threat-med); animation: cmd-beat 1s infinite; }
-.cmd-link.disconnected { color: var(--threat-high); }
-.cmd-link.disconnected .d { background: var(--threat-high); }
+.cmd-link.disconnected, .cmd-link.stale { color: var(--threat-high); }
+.cmd-link.disconnected .d, .cmd-link.stale .d { background: var(--threat-high); }
+.cmd-link .age { font-family: var(--mono); font-size: 10px; letter-spacing: 0; text-transform: none; white-space: nowrap; }
+.cmd-feeds {
+  font-family: var(--cond); font-weight: 600; font-size: 11px; letter-spacing: .04em;
+  color: var(--threat-med); text-align: right; line-height: 1.2;
+}
+.cmd-feeds .short { display: none; white-space: nowrap; }
 .cmd-units {
   flex-shrink: 0; height: 26px; padding: 0 10px; cursor: pointer;
   background: transparent; border: 1px solid var(--bg-border); border-radius: 2px;
@@ -72,7 +79,7 @@ const css = `
 .cmd-clock .small b { color: var(--olive); font-weight: 600; }
 @keyframes cmd-beat { 0%,100% { opacity: .4 } 50% { opacity: 1 } }
 @media (prefers-reduced-motion: reduce) { .chip.danger .dot, .cmd-link .d { animation: none } }
-@media (max-width: 1180px) { .cmd-sub, .cmd-link { display: none } .cmd { gap: 12px } }
+@media (max-width: 1180px) { .cmd-sub, .cmd-link.live, .cmd-feeds .long { display: none } .cmd-feeds .short { display: inline } .cmd { gap: 12px } }
 `
 
 function Chip({ label, value, tone }) {
@@ -86,6 +93,7 @@ function Chip({ label, value, tone }) {
 
 export default function Topbar() {
   const wsStatus    = useStore(s => s.wsStatus)
+  const feedFails   = useStore(s => s.feedFails)
   const drones      = useStore(selectActiveDrones)
   const nodes       = useStore(s => s.nodes)
   const alerts      = useStore(selectOpenAlerts)
@@ -103,6 +111,9 @@ export default function Topbar() {
   const totalNodes  = Object.values(nodes).length
   const alertCount  = alerts.filter(a => a.level === 'high').length
   const noRidCount  = drones.filter(d => !d.has_valid_rid).length
+
+  const link    = useLink()
+  const failing = wsStatus === 'connected' ? failingFeeds(feedFails) : []
 
   const p = n => n.toString().padStart(2, '0')
   const z = `${p(now.getUTCHours())}:${p(now.getUTCMinutes())}:${p(now.getUTCSeconds())}`
@@ -137,8 +148,18 @@ export default function Topbar() {
 
         <div className="cmd-spacer" />
 
-        <div className={`cmd-link ${wsStatus}`}>
-          <span className="d" />{wsStatus === 'connected' ? 'Secure' : wsStatus}
+        {failing.length > 0 && (
+          <div className="cmd-feeds" role="status" title={`Not updating: ${failing.join(', ')}`}>
+            <span className="long">Not updating: {failing.join(', ')}</span>
+            <span className="short">⚠ {failing.length}</span>
+          </div>
+        )}
+
+        <div className={`cmd-link ${link.status}`}
+          title={link.status === 'live' ? 'Time since the last live update'
+            : 'The map and lists show the last data received, not the current picture'}>
+          <span className="d" />{link.status}
+          {link.age && <span className="age">{link.age}{link.status === 'live' ? '' : ' old'}</span>}
         </div>
 
         <button className="cmd-units" onClick={toggleUnits} title="Toggle metric / imperial"

@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { apiFetch, getKey } from '../auth'
 import { useStore } from '../store/useStore'
+import NodeLocations from './NodeLocations'
 
 export default function SettingsPanel() {
   const forgetKey = useStore(s => s.forgetKey)
@@ -149,6 +150,8 @@ export default function SettingsPanel() {
         {msg && <span className="st-msg">{msg}</span>}
         <span className="st-hint">applies live — no redeploy</span>
       </div>
+
+      <NodeLocations />
 
       {getKey() && (
         <div className="st-group">

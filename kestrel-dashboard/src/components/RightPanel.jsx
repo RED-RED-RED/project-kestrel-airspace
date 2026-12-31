@@ -211,6 +211,17 @@ const css = `
 }
 .alert-row:hover .alert-dismiss { opacity: 1; }
 .alert-dismiss:hover { color: var(--danger); }
+.alert-row.pending { opacity: 0.5; }
+.alert-row.pending .alert-dismiss { opacity: 1; cursor: default; }
+.alert-error {
+  display: flex; align-items: center; gap: 6px; padding: 6px 12px; flex-shrink: 0;
+  font-family: var(--mono); font-size: 10px; color: var(--danger);
+  border-bottom: 1px solid var(--border);
+}
+.alert-error button {
+  margin-left: auto; padding: 0 2px; background: none; border: none;
+  color: inherit; font-size: 12px; cursor: pointer;
+}
 .dismiss-all-btn {
   background: none;
   border: 1px solid var(--border);
@@ -225,7 +236,8 @@ const css = `
   cursor: pointer;
   transition: color 0.1s, border-color 0.1s;
 }
-.dismiss-all-btn:hover { color: var(--text); border-color: var(--text-dim); }
+.dismiss-all-btn:disabled { opacity: 0.5; cursor: default; }
+.dismiss-all-btn:hover:enabled { color: var(--text); border-color: var(--text-dim); }
 .empty-msg {
   padding: 16px 12px;
   font-family: var(--mono);
@@ -242,6 +254,10 @@ export default function RightPanel() {
   const selectDrone     = useStore(s => s.selectDrone)
   const acknowledgeAlert = useStore(s => s.acknowledgeAlert)
   const acknowledgeAll  = useStore(s => s.acknowledgeAll)
+  const acking          = useStore(s => s.acking)
+  const ackingAll       = useStore(s => s.ackingAll)
+  const ackError        = useStore(s => s.ackError)
+  const clearAckError   = useStore(s => s.clearAckError)
   const highCount       = useStore(s => selectHighAlerts(s).length)
 
   const selectedDrone = drones.find(d => d.drone_id === selected)
@@ -286,8 +302,8 @@ export default function RightPanel() {
             Active Alerts
             <div style={{display:'flex',alignItems:'center',gap:6}}>
               {alerts.length > 0 && (
-                <button className="dismiss-all-btn" onClick={acknowledgeAll}>
-                  Dismiss All
+                <button className="dismiss-all-btn" onClick={acknowledgeAll} disabled={ackingAll}>
+                  {ackingAll ? 'Dismissing…' : 'Dismiss All'}
                 </button>
               )}
               <span className={`rp-count ${highCount > 0 ? 'rc-danger' : 'rc-green'}`}>
@@ -295,10 +311,16 @@ export default function RightPanel() {
               </span>
             </div>
           </div>
+          {ackError && (
+            <div className="alert-error" role="alert">
+              {ackError}<button onClick={clearAckError} title="Close">×</button>
+            </div>
+          )}
           <div className="rp-scroll">
             {alerts.length === 0 && <div className="empty-msg">No active alerts</div>}
             {alerts.slice(0, 50).map(alert => (
-              <AlertRow key={alert.id} alert={alert} onDismiss={() => acknowledgeAlert(alert.id)} />
+              <AlertRow key={alert.id} alert={alert} pending={ackingAll || !!acking[alert.id]}
+                onDismiss={() => acknowledgeAlert(alert.id)} />
             ))}
           </div>
         </div>
@@ -472,7 +494,7 @@ function DroneDetail({ drone }) {
   )
 }
 
-function AlertRow({ alert, onDismiss }) {
+function AlertRow({ alert, pending, onDismiss }) {
   const levelClass = alert.level === 'high' ? 'ar-high' : alert.level === 'medium' ? 'ar-medium' : 'ar-low'
   let timeStr = ''
   try {
@@ -480,7 +502,7 @@ function AlertRow({ alert, onDismiss }) {
   } catch { timeStr = '—' }
 
   return (
-    <div className={`alert-row ${levelClass}`}>
+    <div className={`alert-row ${levelClass} ${pending ? 'pending' : ''}`}>
       <div className="alert-header">
         <div className="alert-title">{alert.title}</div>
         <div style={{display:'flex',alignItems:'center',gap:4,flexShrink:0}}>
@@ -488,8 +510,9 @@ function AlertRow({ alert, onDismiss }) {
           <button
             className="alert-dismiss"
             onClick={e => { e.stopPropagation(); onDismiss() }}
-            title="Dismiss"
-          >×</button>
+            disabled={pending}
+            title={pending ? 'Dismissing…' : 'Dismiss'}
+          >{pending ? '…' : '×'}</button>
         </div>
       </div>
       {alert.description && (

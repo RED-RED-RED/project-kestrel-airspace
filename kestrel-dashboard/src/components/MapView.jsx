@@ -5,8 +5,20 @@ import 'leaflet/dist/leaflet.css'
 import { useStore, selectActiveDrones, selectAllNodes, selectRfContacts, selectAircraft, isStale,
          RF_SIGNAL_LABELS, RF_BAND_LABELS, useUnits, fmtAgl, aglNote, fmtSpeed, fmtDist,
          fmtAltFt, fmtSpeedKt, hasPosition, isPositionOld, posAge, isUnidentified, activeNodes, mlatWarning } from '../store/useStore'
+import { useLink } from '../useLink'
 import { colors } from '../theme/colors'
 import { esc, safe } from '../escape'
+
+// The map keeps showing the last data it got, so it has to say when that is old
+function ViewTag() {
+  const { status, age } = useLink()
+  const old = status !== 'live'
+  return (
+    <div className={`kx-viewtag ${old ? 'old' : ''}`}>
+      <span className="d"/>{old ? `Not live${age && ` · data ${age} old`}` : 'Live Airspace'}
+    </div>
+  )
+}
 
 // Crewed aircraft (ADS-B) read as quiet traffic, not threats — a muted sky tone,
 // deliberately distinct from the round drone markers and diamond RF markers.
@@ -356,6 +368,8 @@ const css = `
 }
 .kx-viewtag .d { width:6px; height:6px; border-radius:50%; background:var(--signal);
   box-shadow:0 0 6px var(--signal); animation:kx-beat 1.6s infinite; }
+.kx-viewtag.old { color:var(--threat-high); border-color:var(--threat-high-border); }
+.kx-viewtag.old .d { background:var(--threat-high); box-shadow:none; animation:none; }
 
 .kx-north {
   position:absolute; top:10px; right:12px; z-index:700;
@@ -711,17 +725,23 @@ export default function MapView() {
     const map = leafletRef.current
     if (!map) return
     for (const node of nodes) {
-      if (!node.lat || !node.lon) continue
+      if (!node.lat || !node.lon) {
+        // Back on GPS with no fix yet: the hand-set spot no longer applies
+        nodeMarkRef.current[node.node_id]?.remove()
+        delete nodeMarkRef.current[node.node_id]
+        continue
+      }
       const popupHtml = `
         <div style="font-family:var(--mono);font-size:10px;line-height:1.7;">
           <div style="font-family:var(--cond);font-weight:700;font-size:13px;
             color:${colors.steelBlueLight};margin-bottom:4px;text-transform:uppercase;">${esc(node.node_id)}</div>
           <div style="color:${node.status==='online'?colors.nodeOnline:colors.threatHigh}">${esc(node.status?.toUpperCase())}</div>
           <div style="color:${colors.textMuted}">CPU ${node.cpu_pct?.toFixed(0)||'—'}% MEM ${node.mem_pct?.toFixed(0)||'—'}%</div>
-          <div style="color:${colors.textMuted}">${node.lat?.toFixed(5)}, ${node.lon?.toFixed(5)}</div>
+          <div style="color:${colors.textMuted}">${node.lat?.toFixed(5)}, ${node.lon?.toFixed(5)}${node.location_source === 'manual' ? ' (set by hand)' : ''}</div>
         </div>`
       if (nodeMarkRef.current[node.node_id]) {
         nodeMarkRef.current[node.node_id].setLatLng([node.lat,node.lon]).setIcon(nodeIcon(node))
+          .setPopupContent(popupHtml)
       } else {
         nodeMarkRef.current[node.node_id] = L.marker([node.lat,node.lon], {
           icon:nodeIcon(node), zIndexOffset:-10
@@ -780,7 +800,7 @@ export default function MapView() {
           <div className="kx-corner tl"/><div className="kx-corner tr"/>
           <div className="kx-corner bl"/><div className="kx-corner br"/>
         </div>
-        <div className="kx-viewtag"><span className="d"/>Live Airspace</div>
+        <ViewTag />
         <div className="kx-north" title="North">
           <span className="lbl">N</span>
           <svg width="22" height="22" viewBox="0 0 22 22">
