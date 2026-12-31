@@ -2,23 +2,23 @@
 
 > Open-source airspace awareness platform. Distributed KESTREL nodes (KN-xx) passively detect FAA Remote ID broadcasts over Wi-Fi NAN and Bluetooth 5 LR, spot drone control links with an SDR, and hear crewed aircraft over ADS-B, feeding a central server that correlates detections across nodes, identifies drone make and model from FAA Declaration of Compliance records, scores threats, and verifies positions via MLAT trilateration.
 >
-> _Formerly AEGIS (platform) and ARGUS (nodes). The full rename to KESTREL — directories, services, MQTT topics, env vars, and node callsigns (KN-xx) — is complete; see `docs/kestrel-migration.md` for the fleet cutover steps._
+> _Formerly AEGIS (platform) and ARGUS (nodes). The full rename to KESTREL — directories, services, MQTT topics, env vars, and node callsigns (KN-xx) — is complete; see [docs/kestrel-migration.md](docs/kestrel-migration.md) for the old and new names._
 
 ```
                     ┌──────────────────────────────────────────┐
-                    │          KESTREL (UI)               │
+                    │            KESTREL DASHBOARD             │
                     │  Live map · Threat scores · MLAT circles │
                     │  Packet feed · Node health · Alert feed  │
                     └──────────────────┬───────────────────────┘
                                        │ WebSocket /ws
                     ┌──────────────────▼───────────────────────┐
-                    │            KESTREL SERVER                  │
+                    │              KESTREL SERVER              │
                     │  FastAPI · TimescaleDB · MQTT broker     │
-                    │  Alert engine · Trilateration · Threat AI│
+                    │  Alerts · Trilateration · Threat scoring │
                     └──────┬───────────────┬───────────────┬───┘
                            │ MQTT          │ MQTT          │ MQTT
                     ┌──────▼─────┐  ┌──────▼─────┐  ┌──────▼─────┐
-                    │  KN-01  │  │  KN-02  │  │  KN-03  │
+                    │   KN-01    │  │   KN-02    │  │   KN-03    │
                     │  Wi-Fi NAN │  │  Wi-Fi NAN │  │  Wi-Fi NAN │
                     │  BT5 LR    │  │  BT5 LR    │  │  BT5 LR    │
                     │  RTL-SDR   │  │  GPS       │  │  RTL-SDR   │
@@ -26,11 +26,11 @@
                     └────────────┘  └────────────┘  └────────────┘
 ```
 
-KESTREL detects FAA-mandated Remote ID broadcasts from drones across all three radio technologies (Wi-Fi NAN, Bluetooth 4 legacy, Bluetooth 5 Long Range), correlates detections from multiple sensor nodes, estimates true drone position via RSSI trilateration (MLAT), and scores each drone with an 8-factor threat model. Everything streams live to KESTREL — a tactical operations dashboard with a real Leaflet map, animated threat gauges, and a live packet feed.
+KESTREL detects FAA-mandated Remote ID broadcasts from drones across all three radio technologies (Wi-Fi NAN, Bluetooth 4 legacy, Bluetooth 5 Long Range), correlates detections from multiple sensor nodes, estimates true drone position via RSSI trilateration (MLAT), and scores each drone with an 8-factor threat model. Everything streams live to the KESTREL dashboard — a tactical operations dashboard with a real Leaflet map, animated threat gauges, and a live packet feed.
 
 ![KESTREL live map: three nodes, a high-threat drone with an MLAT mismatch, an ELRS link with no Remote ID, and ADS-B traffic](docs/screenshot.png)
 
-<sub>Screenshots use simulated data and a placeholder basemap.</sub>
+<sub>Screenshots use simulated data and a placeholder basemap. They were taken in November 2026, so small details differ: the connection indicator now reads **Live** instead of Secure, and the GPS line shows signal strength.</sub>
 
 ---
 
@@ -42,13 +42,17 @@ KESTREL detects FAA-mandated Remote ID broadcasts from drones across all three r
 - [Deployment](#deployment)
   - [KESTREL Server](#kestrel-server-deployment)
   - [Managing the server](#managing-the-server)
+  - [API authentication](#api-authentication)
   - [KESTREL nodes](#kestrel-node-deployment)
   - [Remote access — Tailscale](#remote-access--tailscale-recommended)
   - [WireGuard VPN](#wireguard-vpn-alternative)
+  - [Health check](#health-check)
+  - [Updating](#updating)
+  - [Phone notifications](#phone-notifications)
   - [Drone make/model reference](#drone-makemodel-reference)
   - [Drone registry](#drone-registry)
 - [Calibration](#calibration)
-- [KESTREL](#kestrel)
+- [Dashboard](#dashboard)
 - [API Reference](#api-reference)
 - [Threat Scoring](#threat-scoring)
 - [MLAT / Trilateration](#mlat--trilateration)
@@ -62,22 +66,22 @@ KESTREL detects FAA-mandated Remote ID broadcasts from drones across all three r
 
 ```bash
 # 1. Clone
-git clone https://github.com/RED-RED-RED/project-kestrel
-cd project-kestrel
+git clone https://github.com/RED-RED-RED/project-kestrel-airspace
+cd project-kestrel-airspace
 
 # 2. Deploy KESTREL Server (Docker installed automatically; Ubuntu 24.04/26.04 LTS,
 #    Debian 12+, or Pi OS 64-bit — a VM or bare metal both work)
 sudo bash scripts/deploy-kestrel-server.sh
 
 # 3. Deploy each KESTREL-NODE (on each Pi; it clones the repo itself)
-wget https://raw.githubusercontent.com/RED-RED-RED/project-kestrel/main/scripts/deploy-kestrel-node.sh
+wget https://raw.githubusercontent.com/RED-RED-RED/project-kestrel-airspace/main/scripts/deploy-kestrel-node.sh
 sudo bash deploy-kestrel-node.sh
 
 # 4. Verify
 python3 scripts/healthcheck.py --server <SERVER_IP>
 ```
 
-Open `http://<server-ip>` — KESTREL will appear.
+Open `http://<server-ip>` for the dashboard. To get alerts on your phone, see [Phone notifications](#phone-notifications).
 
 ---
 
@@ -87,15 +91,15 @@ Open `http://<server-ip>` — KESTREL will appear.
 
 | Component | Description | Runs on |
 |---|---|---|
-| **KESTREL-NODE** | Sensor node — scans Wi-Fi NAN, BT4/5, SDR; publishes to MQTT | Raspberry Pi 5 (8 GB) |
+| **KESTREL-NODE** | Sensor node — scans Wi-Fi NAN, BT4/5, SDR, ADS-B; publishes to MQTT | Raspberry Pi 5 (8 GB); a Pi 3 works as a [mini node](docs/mini-node.md) |
 | **KESTREL Server** | Central platform — ingests MQTT, stores detections, runs analysis | Pi 5 / x86 mini PC / any 64-bit Linux + Docker |
-| **KESTREL** | Tactical dashboard — live map, threats, packet feed, flight history, system health | Browser (Nginx) |
+| **KESTREL dashboard** | Live map, threats, packet feed, flight history, drone registry, system health | Browser (Nginx) |
 | **Calibration** | RSSI path-loss model fitting for MLAT accuracy | Runs anywhere |
 
 ### Data flow
 
 ```
-KESTREL-NODE                    KESTREL Server                  KESTREL
+KESTREL-NODE                    KESTREL Server                  Dashboard
 ──────────                    ────────────                  ────────────
 WiFi NAN scan  ─── MQTT ───►  subscriber.py                useStore.js
 BT5 LR scan    ─── MQTT ───►    │── INSERT detections       │── /ws WebSocket
@@ -118,27 +122,27 @@ heartbeat      ─── MQTT ───►    │── alert_engine.evaluate   
 | `kestrel/<id>/rf_detection` | node → server | SDR-classified RF control/video link — OcuSync, ELRS, FPV video, etc. (optional) |
 | `kestrel/<id>/aircraft` | node → server | ADS-B aircraft heard this interval (optional, [docs/adsb.md](docs/adsb.md)) |
 
-Leave the node's `mqtt.topic_prefix` at `kestrel`: the server subscribes to `kestrel/#`.
+Leave the node's `mqtt.topic_prefix` at `kestrel`: the server only listens to topics under `kestrel/`.
 
-**Per-radio status (`radio_status`).** One entry per radio (GPS, Wi-Fi 2.4 / 5 GHz, Bluetooth, each SDR, ADS-B), each with a state of `running`, `degraded` (working but missing something, e.g. no GPS fix or Bluetooth Long Range off), `down` (with the reason) or `off` (disabled in config), plus a few live rates such as frames, adverts or messages per minute. The GPS entry carries the u-blox's jamming and spoofing state and whether the survey-in is done. Every heartbeat also carries satellites used in the fix, satellites heard (received at all) and the strongest signal in dB-Hz, for any receiver. The dashboard shows it per band; a radio that stays down raises a `radio_down` alert.
+**Per-radio status (`radio_status`).** One entry per radio (GPS, Wi-Fi 2.4 / 5 GHz, Bluetooth, each SDR or ESP32-C5, ADS-B), each with a state of `running`, `degraded` (working but missing something, e.g. no GPS fix or Bluetooth Long Range off), `down` (with the reason) or `off` (disabled in config), plus a few live rates such as frames, adverts or messages per minute. On a u-blox, the GPS entry also carries its spoofing, jamming and survey-in state (only spoofing works today, see [the GPS notes](#critical-hardware-notes)). Every heartbeat also carries satellites used in the fix, satellites heard (received at all) and the strongest signal in dB-Hz, for any receiver. The dashboard shows it per band; a radio that stays down raises a `radio_down` alert.
 
 ---
 
 ## Hardware
 
-### Per KESTREL-NODE (~$550–650 as configured)
+### Per KESTREL-NODE (~$630–760 depending on options)
 
 Reference build for the current field node. Prices are rough street figures and will drift — treat them as ballpark, not a quote.
 
 | Part | Example | Role | ~Cost |
 |---|---|---|---|
-| Single-board computer | Raspberry Pi 5 Model B (8 GB) | Host | $80 |
+| Single-board computer | Raspberry Pi 5 Model B (8 GB) | Host | ~$175 (Dec 2026) |
 | Active cooler | GeeekPi Armor Lite V5 | Thermal | $12 |
 | Boot storage | microSD (A2) or NVMe + HAT | OS + local cache | $15–40 |
 | UPS | Geekworm X1202 (5 V out, 6–18 V in) | Ride-through power + clean shutdown | $55 |
 | Wi-Fi adapters ×2 | Alfa AWUS036ACM | Wi-Fi NAN monitor mode (mt76x2u), one each for 2.4 and 5 GHz | $60 each |
 | Bluetooth dongle | Nordic nRF52840 Dongle (PCA10059) | BT4 + BT5 Long Range (Coded PHY) | $11 |
-| GPS module | u-blox NEO-M9N (USB) | Geolocation + jamming/spoofing detection | $77 |
+| GPS module | u-blox NEO-M9N (USB) | Geolocation + spoofing detection | $77 |
 | Active GPS antenna | SMA active patch/puck (external) | GPS reception — quality matters a lot (see note) | ~$30 |
 | SDR | RTL-SDR Blog V4 (HackRF for 2.4/5.8 GHz) | RF link detection, 433 / 915 MHz / 1.2 GHz | $40 (HackRF $300+) |
 | ESP32-C5 (optional) | Any ESP32-C5 board with native USB, flashed with esp-sdr | Wideband signals on 2.4 / 5.8 GHz ([docs/esp32-c5.md](docs/esp32-c5.md)) | ~$15 |
@@ -149,7 +153,7 @@ Reference build for the current field node. Prices are rough street figures and 
 | USB cabling | USB-A 3.0, USB-C 3.1 Gen2, USB-A extension (1 ft) | Peripheral interconnect | ~$24 |
 | Panel hardware | Waterproof momentary power button, IP68 breather vent, status LED | Enclosure I/O | ~$25 |
 
-Roughly **$550–600** per node with one Wi-Fi adapter and the RTL-SDR; the second adapter and ADS-B receiver add about $110. A HackRF (for 2.4/5.8 GHz coverage) adds ~$300+. Several items (GPS module, Wi-Fi antennas, storage) you may already have on hand.
+Roughly **$630–650** per node with one Wi-Fi adapter and the RTL-SDR; the second adapter and ADS-B receiver add about $110, an ESP32-C5 about $15. A HackRF (for 2.4/5.8 GHz coverage) adds ~$300+. Several items (GPS module, Wi-Fi antennas, storage) you may already have on hand.
 
 **OS:** Raspberry Pi OS Lite 64-bit, **Trixie** recommended. The RTL-SDR Blog V4 needs Trixie's rtl-sdr 2.0.2; Bookworm's 0.6.0 can't drive its tuner.
 
@@ -167,11 +171,13 @@ Any 64-bit Linux machine with Docker. The stack (TimescaleDB + Mosquitto + FastA
 
 **nRF52840 USB dongle** — must be flashed with the [KESTREL `hci_usb` firmware](kestrel-node/firmware/nrf52840-hci-usb/README.md) (Zephyr, built with extended scanning for BT5 Long Range) to appear as a standard HCI USB device; steps are in that folder. Most cheap "BT5" dongles advertise Coded PHY support but do not implement it in firmware — the nRF52840 is the reliable exception.
 
-**u-blox NEO-M9N (USB, recommended)** — plug into any Pi USB port. The driver creates `/dev/ttyACM0`; the deploy script adds a udev rule so it also appears at the stable symlink `/dev/ttyGPS`. No UART configuration or serial console changes are needed. The GPS daemon auto-detects the port at startup, initialises the receiver via UBX binary protocol, and runs a **survey-in** (10 min minimum / 3 m accuracy target) to pin the node's precise position. Once the survey completes, `survey_complete` is set in the nodes table and that node receives a **3× weight multiplier** in the WLS trilateration solver. The NEO-M9N also reports hardware **jamming** and **spoofing** state via `UBX-NAV-STATUS`; critical/warning states trigger a `gps_jamming` alert on the server.
+**u-blox NEO-M9N (USB, recommended)** — plug into any Pi USB port. The driver creates `/dev/ttyACM0`; the deploy script adds a udev rule so it also appears at the stable symlink `/dev/ttyGPS`. No UART configuration or serial console changes are needed. At startup the GPS daemon sets the receiver up over the UBX binary protocol and uses its live position. If the receiver indicates **spoofing**, the node's GPS shows as degraded in the System view with the reason; that doesn't raise an alert.
 
-**No GPS signal (indoors, portable)** — in **System → Settings → Node location**, switch the node to **Set by hand** and paste its coordinates from a map app. The server then uses that location for everything the node reports: the map, low-aircraft alerts, RF contacts and MLAT. It takes effect at once, survives restarts, and needs nothing on the node. Switch back to **Node GPS** when the node can see the sky again, and remember to update a hand-set location when you move the node. The elevation is used for estimated heights; map elevations are above sea level while a u-blox reports height above the ellipsoid, so estimates can be off by about that difference (~27 m in eastern Nebraska, reading low).
+> **Not working yet: survey-in and jamming.** The node asks the receiver for a 10-minute survey-in, but the NEO-M9N isn't one of u-blox's high-precision or timing models that offer it, and the node misreads the survey report from models that do. The System view therefore stays at `survey pending`, and the node keeps its normal weight in MLAT. The jamming state is read from the wrong field (`UBX-NAV-STATUS` holds an RTK status there; jamming is in `UBX-MON-RF`), so don't rely on the `gps_jamming` alert.
 
-**u-blox NEO-M8N (UART, legacy)** — connect to Pi UART (`/dev/ttyAMA0`). Pass `--gps-mode uart` to the deploy script; it enables the UART in `/boot/firmware/config.txt` and disables the serial console. **A reboot is required** after this setup. The NEO-M8N does not support UBX survey-in or hardware jamming/spoofing detection.
+**No GPS signal (indoors, portable)** — in **System → Settings → Node location**, switch the node to **Set by hand** and paste its coordinates from a map app. The server then uses that location for everything the node reports: the map, low-aircraft alerts, RF contacts and MLAT. It takes effect at once, survives restarts, and needs nothing on the node. Switch back to **Node GPS** when the node can see the sky again, and remember to update a hand-set location when you move the node. The elevation is the ground height above sea level and is used for estimated heights. Left blank, height estimates from this node and its low-aircraft alerts are off. Typed elevations are a little off too: map elevations are above sea level while a u-blox reports height above the ellipsoid, so estimates can be off by about that difference (~27 m in eastern Nebraska, reading low).
+
+**u-blox NEO-M8N (UART, legacy)** — connect to Pi UART (`/dev/ttyAMA0`). Pass `--gps-mode uart` to the deploy script; it enables the UART in `/boot/firmware/config.txt` and disables the serial console. **A reboot is required** after this setup. Survey-in and jamming don't work here either.
 
 **SDR frequency coverage** — the RTL-SDR Blog V4 reaches ~1.766 GHz, so on an RTL-SDR the scanner covers **433 / 900 MHz and 1.2 GHz** only; 2.4 and 5.8 GHz are above the tuner and are skipped automatically. A **HackRF** (1 MHz – 6 GHz) is supported for full coverage, including 2.4 GHz OcuSync/ELRS and 5.8 GHz FPV video — deploy the node with `--enable-hackrf` (installs libhackrf and SoapySDR and enables its `sdrs:` entry). The RTL-SDR and HackRF run side by side, each sweeping its own bands. The classifier is **receive-only**; the HackRF's transmit path is never used (jamming is illegal for non-federal operators). Classifier thresholds are first-order and meant to be field-calibrated against a known transmitter (e.g. a RadioMaster ELRS radio).
 
@@ -192,6 +198,8 @@ sudo bash scripts/deploy-kestrel-server.sh --unattended \
 
 The script installs Docker, generates credentials, configures Mosquitto auth, builds the dashboard and starts all containers via Docker Compose (`restart: unless-stopped`, so they come back after a reboot). Passwords are written to `kestrel-server/docker/.env` and to `DEPLOYMENT.md` in the repo root (both gitignored).
 
+**Map key.** The CARTO basemap needs an API key ([free](https://carto.com/basemaps/apikey/)); without one the map tiles read "API KEY REQUIRED". Enter it when the script asks or pass `--carto-key`. To add or change it later, set `VITE_CARTO_API_KEY` in `kestrel-dashboard/.env.local` and rebuild the dashboard with `sudo bash scripts/update.sh server`.
+
 **Re-running is safe.** On an existing server it keeps `.env` as it is (database and MQTT passwords, API key, notification settings) and saves a timestamped backup beside it. The database password can't change after the first deploy (Postgres only takes it when the data volume is created); `--mqtt-password` changes the MQTT password, after which every node's config needs the new one.
 
 > **OS support.** Tested on Ubuntu 24.04 and 26.04 LTS, Debian 12+, and Raspberry Pi OS (64-bit). Docker is installed via the official `get.docker.com` convenience script, which tracks new releases — including fresh LTS codenames. On a brand-new release the Docker apt repo can lag by a few days; if the script reports no candidate for your codename, either retry after a day or install the engine against the previous LTS codename:
@@ -207,7 +215,7 @@ The script installs Docker, generates credentials, configures Mosquitto auth, bu
 
 | Service | Port | Description |
 |---|---|---|
-| Nginx | 80 | KESTREL UI + API reverse proxy |
+| Nginx | 80 | Dashboard + API reverse proxy |
 | KESTREL Server (FastAPI) | 8000 | Proxied by Nginx; also reachable directly (calibration tool, health check) |
 | Mosquitto | 1883 | MQTT broker (authenticated) |
 | TimescaleDB | 5432 | Server's localhost only |
@@ -230,7 +238,7 @@ The four containers that start together:
 
 | Container | Port | Description |
 |---|---|---|
-| `nginx` | 80 | Serves KESTREL UI and proxies `/api` and `/ws` |
+| `nginx` | 80 | Serves the dashboard and proxies `/api` and `/ws` |
 | `kestrel-server` | 8000 | FastAPI — starts after timescaledb and mosquitto are healthy |
 | `mosquitto` | 1883 | MQTT broker (authenticated) |
 | `timescaledb` | 5432 (localhost) | Time-series database |
@@ -263,7 +271,7 @@ The `/health` endpoint is always unauthenticated. It returns server CPU/memory/d
 Flash Raspberry Pi OS Lite 64-bit (Trixie) to the SD card or NVMe, enable SSH, then on the Pi:
 
 ```bash
-wget https://raw.githubusercontent.com/RED-RED-RED/project-kestrel/main/scripts/deploy-kestrel-node.sh
+wget https://raw.githubusercontent.com/RED-RED-RED/project-kestrel-airspace/main/scripts/deploy-kestrel-node.sh
 sudo bash deploy-kestrel-node.sh            # interactive: prompts for everything
 ```
 
@@ -335,6 +343,8 @@ sudo bash scripts/setup-wireguard.sh server
 sudo bash scripts/setup-wireguard.sh node <SERVER_PUBLIC_IP> <NODE_INDEX>
 ```
 
+The node script ends by printing a `[Peer]` block with that node's public key. Add it to `/etc/wireguard/wg0.conf` on the server and run `sudo systemctl restart wg-quick@wg0`; the tunnel doesn't come up until you do. The server must be reachable on **UDP 51820**, so forward that port on its router. Re-running the script in `server` mode rewrites `wg0.conf`, which removes the peers you added.
+
 VPN addressing: KESTREL server = `10.100.0.1`, nodes = `10.100.0.2`, `.3`, `.4`… With WireGuard, set `host_fallback` to the server's VPN address (`10.100.0.1`) for the same LAN-first / VPN-fallback behaviour.
 
 ### Health check
@@ -348,7 +358,7 @@ Checks MQTT, the API, its database connection, the dashboard page and the API th
 
 ### Updating
 
-After pushing new code, update each machine from its own checkout.
+After pushing new code, update each machine from its own checkout: the server first, then the nodes.
 
 **Server** (run from the repo root on the server host):
 
@@ -357,7 +367,7 @@ sudo bash scripts/update.sh server   # Pull latest, rebuild UI, rebuild + restar
 # or: make update (runs the same command)
 ```
 
-This runs a fast-forward `git pull`, rebuilds the dashboard (`kestrel-dashboard/dist`, which nginx serves live from a read-only volume, so no nginx restart is needed), then rebuilds and restarts the `kestrel-server` container. New database tables are created automatically on startup (`CREATE TABLE IF NOT EXISTS`), so there is no separate migration step. It ends with the health check above and exits with an error if a service doesn't come up. Add `--skip-ui` to leave the dashboard untouched, or `--no-pull` to rebuild the current checkout without fetching.
+This runs a fast-forward `git pull`, rebuilds the dashboard (`kestrel-dashboard/dist`, which nginx serves live from a read-only volume, so no nginx restart is needed), then rebuilds and restarts the `kestrel-server` container. New database tables and columns are added automatically on startup, so there is no separate migration step. It ends with the health check above and exits with an error if a service doesn't come up. Add `--skip-ui` to leave the dashboard untouched, or `--no-pull` to rebuild the current checkout without fetching.
 
 **Node** (run on each Raspberry Pi, repo at `/opt/kestrel-node`):
 
@@ -375,9 +385,29 @@ bash scripts/update.sh version       # Show current commit, branch, date, and AP
 # or: make version
 ```
 
+### Phone notifications
+
+KESTREL can push alerts to your phone through [Pushover](https://pushover.net). It's off until you set it up:
+
+1. In Pushover, create an application to get an **API token**, and note your **user key** (or a delivery-group key to reach several people).
+2. In the dashboard, open **System → Settings → Notifications**, enter both, tick **Enabled** and press **Save changes**.
+3. Press **Send test push**.
+
+The server needs outbound internet access. You can also set the `PUSHOVER_*` values in `kestrel-server/docker/.env` before deploying ([.env.example](kestrel-server/docker/.env.example) lists them); anything changed in the dashboard wins over that file.
+
+| What | Push |
+|---|---|
+| MEDIUM alert | Normal |
+| HIGH alert | High priority, gets past the phone's quiet hours |
+| Any alert for a drone tagged Watchlist or Hostile, or in a category you list under **Emergency categories** | Emergency: repeats every 60 s until acknowledged, for up to 30 min |
+| Node CPU at 80 °C or disk at 95% | High priority |
+| LOW alert, or a drone tagged Authorized | None |
+
+**Min level** can be raised to `high`. A drone pushes at most once every 10 minutes unless its alert gets more serious, and there is a limit of 30 pushes an hour in all. These numbers are all in the same settings group. Which event raises which level is in [Alert categories](#alert-categories), and tagging is in [Drone registry](#drone-registry).
+
 ### Drone make/model reference
 
-KESTREL decodes a broadcast Remote ID serial into a drone make and model. It matches the serial by **longest prefix** against serial prefixes taken from the FAA Declaration of Compliance (DoC) serial lists: within a filing every serial shares a model-specific prefix (e.g. a Skydio X10-with-parachute serial is `X10PCH` + 4 chars), so the longest known prefix a serial starts with gives the make and model. Each drone's `make`, `model`, `mfr_code`, and a graded `id_source` are stored on its track and shown in the Selected Drone panel, the live list, and Flight History.
+KESTREL decodes a broadcast Remote ID serial into a drone make and model. It matches the serial by **longest prefix** against serial prefixes taken from the FAA Declaration of Compliance (DoC) serial lists: within a filing every serial shares a model-specific prefix (e.g. a Skydio X10-with-parachute serial is `X10PCH` + 4 chars), so the longest known prefix a serial starts with gives the make and model. Each drone's `make`, `model`, `mfr_code`, and a graded `id_source` are stored on its track and shown in the selected drone's panel, the live list, and the Flights view.
 
 `id_source` tells you how confident the value is:
 
@@ -391,15 +421,15 @@ KESTREL decodes a broadcast Remote ID serial into a drone make and model. It mat
 
 A matched prefix wins over strict CTA-2063-A validity, since some real products ship serials the standard would reject; validity is still tracked separately for the spoof signal. The **make is anchored to the manufacturer code** (the maker that files the most products under a code owns it): a third-party or "modified" filing sitting in another maker's serial space can't override it, so a DJI airframe stays "DJI" rather than being mislabeled by a modifier's filing — it just loses the model in that case.
 
-A small verified seed (`kestrel-server/data/rid_identity_seed.json`) ships with the server and loads on first boot, so common drones resolve immediately. To build full coverage, click **Rebuild from FAA** in **System → Settings → Remote ID** (or run it from the server). The server scrapes the FAA DoC API set in `rid_doc_source_url` (default `https://uasdoc.faa.gov/api/v1`): it pages the filing list, pulls each filing's serial snapshot, extracts the prefixes, and loads `prefix → make/model`. It runs in the background with live progress.
+A small verified seed (`kestrel-server/data/rid_identity_seed.json`) ships with the server and loads on first boot. It only knows DJI's `1581` prefix, so until you build the full table DJI drones show their make without a model and other makes show as unknown. To build it, click **Rebuild from FAA** in **System → Settings → Remote ID** (or run it from the server). The server scrapes the FAA DoC API set in `rid_doc_source_url` (default `https://uasdoc.faa.gov/api/v1`): it pages the filing list, pulls each filing's serial snapshot, extracts the prefixes, and loads `prefix → make/model`. It runs in the background with live progress.
 
 ```bash
 bash scripts/update-doc-list.sh                         # scrape the configured FAA API root
 bash scripts/update-doc-list.sh --url <FAA_API_ROOT>    # scrape a specific root
-bash scripts/update-doc-list.sh --file prefixes.csv     # import a CSV (serial_prefix,manufacturer,model) — air-gapped
+bash scripts/update-doc-list.sh --file prefixes.csv     # replace the table with a CSV (serial_prefix,manufacturer,model) — air-gapped
 ```
 
-The reference table lives in the database (covered by PBS backups) and persists across container rebuilds. The scrape needs outbound HTTPS from the server; an air-gapped box uses the seed plus a `--file` CSV import. A monthly cron/systemd timer is a reasonable cadence since the list changes slowly.
+The reference table lives in the database and persists across container rebuilds. The scrape needs outbound HTTPS from the server; an air-gapped box uses the seed plus a `--file` CSV import. A monthly cron/systemd timer is a reasonable cadence since the list changes slowly.
 
 ### Drone registry
 
@@ -422,6 +452,8 @@ Categories only change pushes; they never create or hide a dashboard alert. Push
 The MLAT trilateration engine uses a log-distance path-loss model with default parameters (`RSSI_REF = −20 dBm`, `n = 2.7`). These should be calibrated for your specific site and hardware to improve position accuracy and lower the spoof-detection false-positive rate.
 
 ```bash
+pip install -r calibration/requirements.txt   # plus matplotlib if you want --plots
+
 # Fly a cooperative drone for 5–10 min, export GPX from controller app
 python calibration/calibrate.py \
   --server http://192.168.1.100:8000 \
@@ -432,30 +464,33 @@ python calibration/calibrate.py \
 
 # Outputs:
 #   kestrel-server/analysis/calibration.yaml  (per-node fitted parameters)
-#   calibration/cal_report.txt              (human-readable report)
-#   calibration/cal_plots/                  (diagnostic plots, if matplotlib installed)
+#   kestrel-server/analysis/cal_report.txt    (human-readable report)
+#   kestrel-server/analysis/cal_plots/        (diagnostic plots, with --plots)
 
-# Restart server to load calibration
-cd kestrel-server/docker && docker compose restart kestrel-server
+# On the server: rebuild so the container picks up calibration.yaml
+sudo make server-rebuild
 ```
 
-Supports GPX (DJI Fly, Litchi, Mission Planner), DJI SRT subtitle files, and CSV tracks. Each KESTREL node gets independent fitted parameters. See [`calibration/`](calibration/) for full documentation.
+A plain container restart isn't enough: the file is copied into the image when it's built. If you ran the calibration on another computer, copy `calibration.yaml` into `kestrel-server/analysis/` on the server first. Add `--api-key` if the server has a key, and `--dry-run` to see the result without writing files.
+
+Supports GPX (DJI Fly, Litchi, Mission Planner), DJI SRT subtitle files, and CSV tracks. Each KESTREL node gets independent fitted parameters. A cooperative drone's own Remote ID position can stand in for a track file (`--truth-source rid_broadcast`). `python calibration/calibrate.py --help` lists every option.
 
 ---
 
-## KESTREL
+## Dashboard
 
-KESTREL connects to the KESTREL Server via WebSocket (`/ws`) and receives a full state snapshot every 500ms. Threat data is polled from the REST API every 3 seconds. Units default to **imperial** (toggle in the top-right corner).
+The dashboard connects to the KESTREL Server via WebSocket (`/ws`) and receives a full state snapshot every 500ms. Threat data is polled from the REST API every 3 seconds. Units default to **imperial** (toggle in the top-right corner).
 
 ### Views
 
 | View | Description |
 |---|---|
-| **Live Map** | Leaflet map with threat-coloured drone markers, RF-contact diamonds, MLAT circles, mismatch lines, node pulse rings, track trails, and **operator (pilot) markers** — when a drone broadcasts its operator position, a steel-blue pilot pin is dropped and tethered to the drone with a dashed line. Contacts seen in the last ~2 min show solid; older ones dim and drop off the live map after 15 min; a dismiss control hides one immediately. |
-| **Threats** | Full-width panel with animated 0–100 score gauges, 8-factor breakdown bars, MLAT position detail, spoof confidence meter, and an "RF / No RID" strip. Live drones show solid; stale ones (>2 min) are dimmed. |
+| **Live Map** | Leaflet map with threat-coloured drone markers, RF-contact diamonds, MLAT circles, mismatch lines, node pulse rings, track trails, and **operator (pilot) markers** — when a drone broadcasts its operator position, a steel-blue pilot pin is dropped and tethered to the drone with a dashed line. Contacts seen in the last ~2 min show solid; older ones dim and drop off the live map after 15 min; dismissing an RF alert, or pressing × on a link in the Threats view, hides that RF contact at once. |
+| **Threats** | Full-width panel with animated 0–100 score gauges, 8-factor breakdown bars, MLAT position detail, spoof confidence meter, and an **RF Activity** strip of SDR links. Drones not heard for 5 minutes are dimmed, RF links after 2. |
 | **Packet Feed** | Detection stream pre-seeded with the last 150 detections on load, then live via WebSocket. Includes SDR-classified RF links with RID / no-RID tags. |
 | **Flights** | Historical sorties — detections grouped into flights (new flight after a >5 min gap). Filterable by the last 6 hours up to a year, all history or your own dates; older flights load in pages. Nothing deletes flight history, and the view shows how much space it uses. The selected flight shows its path, operator location, detecting nodes, altitude/speed profile, a time-scrub replay, and GPX/KML/CSV export. No-RID / RF-only contacts are listed separately. |
-| **System** | Live status cards for every node and the server (CPU/mem/disk, temp, uptime, GPS sats, DB/MQTT), each node with its **Radios** table: every radio's state, live rates and the reason if something's wrong. Historical charts (1h–7d range, ~7-day retention) with warning bands. The **Settings** tab holds the live-editable alert thresholds, including returning drones, node offline / radio down timing and the low-aircraft advisory, and each node's location (its GPS, or set by hand). |
+| **Registry** | Every drone ever seen, with make/model, a category that drives phone pushes, and a notes log ([details](#drone-registry)). |
+| **System** | Live status cards for every node and the server (CPU/mem/disk, temp, uptime, GPS sats, DB/MQTT), each node with its **Radios** table: every radio's state, live rates and the reason if something's wrong. Historical charts (1h–7d range, ~7-day retention) with warning bands. The **Settings** tab holds the settings that apply at once: phone notifications, returning drones, live map timing, the make/model reference, node offline / radio down timing, the low-aircraft advisory, and each node's location (its GPS, or set by hand). The speed, no-RID altitude and operator distance limits are shown there read-only. |
 
 ![Threats view: score gauges, factor breakdown and MLAT detail](docs/screenshot-threats.png)
 
@@ -467,7 +502,7 @@ The connection indicator shows **Live** with the time since the last update. It 
 
 ### Sidebar
 
-- **KESTREL nodes** — each node with status dot, CPU %, GPS fix (or **Set by hand**), and one chip per radio (2.4, 5, BT, LR, SDR, ADS-B, GPS): green running, amber degraded, red down; hover for the reason. Nodes on older code show the coarse WiFi / BT5 / SDR chips.
+- **KESTREL nodes** — each node with status dot, CPU %, GPS fix (or **Set by hand**), and one chip per radio (2.4, 5, BT, LR, SDR, C5, ADS-B, GPS): green running, amber degraded, red down; hover for the reason. Nodes on older code show the coarse WiFi / BT5 / SDR chips.
 - **Node Health** — CPU/MEM/DISK mini-bars and temperature (imperial or metric) for the selected node.
 - **Server Health** — CPU/MEM/DISK bars and DB/MQTT status dots for the KESTREL Server, polled every 10 seconds from `/health`.
 
@@ -483,7 +518,9 @@ Alerts can be dismissed individually (× button, visible on hover) or all at onc
 - **Mismatch line** — dashed line from broadcast position to MLAT estimate (drawn when > 100m divergence, red above 500m)
 - **Node hexagon** — steel-blue hex with expanding CSS pulse rings when online
 - **Track trail** — 60-point rolling history polyline, inherits threat colour
-- **RF contact** — amber diamond at the detecting node with a dashed ring (RSSI range estimate, **not** a position fix). Red + ⚠ only when escalated to medium/high; muted when it's uncorroborated ISM (e.g. a lone 900 MHz meter); green when a Remote ID drone is nearby and may be the source. It shows signal activity, so two similar transmitters near a node share one marker
+- **RF contact** — diamond at the detecting node with a dashed ring (RSSI range estimate, **not** a position fix). Amber + ⚠ at medium and red + ⚠ at high; blue-grey when it's uncorroborated ISM (e.g. a lone 900 MHz meter); green when a Remote ID drone is nearby and may be the source. It shows signal activity, so two similar transmitters near a node share one marker
+- **Aircraft (ADS-B)** — grey-blue plane pointing along its track; red, pulsing and marked ⚠ while it has an open low-aircraft alert
+- **MLAT / ADS-B buttons** — top right of the map, switch those layers on and off
 - **Stale fade** — any contact not seen within ~2 min dims; it is removed from the live map after 15 min (still available in the Flights view)
 
 ### Building from source
@@ -585,22 +622,24 @@ GET  /api/flights/rf-contacts           No-RID / RF-only contacts over a range (
 
 | Category | Level | Trigger |
 |---|---|---|
-| `no_rid` | HIGH | Drone airborne above threshold altitude with no operator ID |
+| `no_rid` | HIGH | Drone more than 30 m up with no operator ID |
 | `unidentified_drone` | HIGH / MEDIUM | Remote ID broadcast with no drone ID, tracked by radio address as `UNID-…`. HIGH from 30 m up. Once per contact and level, and at most one per level every 10 min per node, since the address can keep changing. The other drone rules don't apply to these contacts |
-| `speed` | MEDIUM | Horizontal speed exceeds configured threshold (default 30 m/s) |
+| `speed` | MEDIUM | Horizontal speed above 30 m/s |
 | `altitude` | MEDIUM | Above 400 ft AGL without operator ID (AGL from the drone's own height, or estimated from the node's ground elevation) |
 | `no_position` | LOW | Drone more than 10 m up that has reported no position for 30 s. Remote ID sends 0, 0 for "no position", so that isn't treated as spoofing |
-| `operator_spoof` | MEDIUM | Broadcast operator position is farther than `alert_operator_max_km` (default 5 km) from the drone — a tampered/spoofed operator field. The map draws the pilot tether in red. |
+| `operator_spoof` | MEDIUM | Broadcast operator position is more than 5 km from the drone — a tampered/spoofed operator field. The map draws the pilot tether in red. |
 | `new_drone` | MEDIUM | First detection of a drone ID in the database |
 | `returning_drone` | MEDIUM | Known drone detected again after `alert_returning_drone_after_s` without a detection (default 15 min). Can be switched off in Settings |
 | `threat_score` | HIGH | Threat score reaches 70. Again only after it fell below 60, or the drone was away for `alert_returning_drone_after_s` |
 | `position_mismatch` | HIGH / MEDIUM | MLAT estimate diverges > 250m from broadcast with spoof confidence > 60%. MEDIUM when the estimate is weak (see [MLAT](#mlat--trilateration)). At most one per drone per minute |
-| `gps_jamming` | MEDIUM | KESTREL node reports GPS jamming (`warning` or `critical`) from UBX-NAV-STATUS |
+| `gps_jamming` | MEDIUM | KESTREL node reports GPS jamming. Not reliable yet, see [the GPS notes](#critical-hardware-notes) |
 | `low_aircraft` | MEDIUM | Crewed aircraft below the configured AGL (default 400 ft) within range of a node (ADS-B; thresholds in Settings) |
 | `node_offline` | MEDIUM | Node disconnected from the broker, or no heartbeat for `node_offline_after_s` (default 5 min). Can be switched off in Settings |
 | `radio_down` | MEDIUM | One radio on an online node reported down for `radio_down_after_s` (default 2 min). Can be switched off in Settings |
-| `rf_no_rid` | HIGH / MEDIUM | SDR-classified drone link (2.4 / 5.8 GHz) with no Remote ID drone nearby. 900/433 MHz links need a second node that hears the same type of link within a minute |
+| `rf_no_rid` | HIGH / MEDIUM | SDR-classified drone link (2.4 / 5.8 GHz, or 1.2 GHz video) with no Remote ID drone nearby. 900/433 MHz links need a second node that hears the same type of link within a minute |
 | `rf_uncertain` | MEDIUM | Drone-like link that lasted a minute, but is either a 900/433 MHz link heard by one node, or near a Remote ID drone whose make doesn't account for it. Once until it has been away for `alert_returning_drone_after_s` |
+
+The 30 m/s, 30 m and 5 km limits are server defaults (`alert_speed_threshold_ms`, `alert_no_rid_min_alt_m`, `alert_operator_max_km`). They show read-only in Settings, and `docker-compose.yml` doesn't pass them through from `.env`.
 
 ### WebSocket
 
@@ -622,12 +661,12 @@ Each active drone receives a score from 0–100:
 
 | Factor | Weight | Triggers |
 |---|---|---|
-| No operator ID | **30** | Missing or suspiciously short operator ID |
+| No operator ID | **30** | Missing operator ID. Half for one shorter than 6 characters |
 | Position mismatch | **25** | MLAT estimate diverges from broadcast (sigmoid at 250m). Halved when the estimate is weak |
-| High altitude / no RID | **15** | Above 400ft AGL without operator ID |
-| Unknown UA type | **8** | Type field absent, "none", or "ground_obstacle" while airborne |
+| High altitude / no RID | **15** | Above 400 ft AGL without operator ID, rising to full at 800 ft. With an operator ID, about a third of it above 600 ft |
+| Unknown UA type | **8** | Type absent, "none" or "other", or "ground_obstacle" |
 | Speed anomaly | **8** | > 25 m/s (ramps) / > 50 m/s (max, physically implausible) |
-| Single node only | **7** | Only one KESTREL node heard the drone in the last minute |
+| Single node only | **7** | Only one KESTREL node heard the drone in the last minute. Less than half for two |
 | Stale GPS | **4** | `last_seen` timestamp drifting behind wall clock |
 | No self-ID | **3** | Missing description string |
 
@@ -653,9 +692,9 @@ KESTREL uses weighted least-squares trilateration on RSSI measurements from ≥ 
 
 **Weak estimates:** an estimate is flagged when the nodes are nearly in a line or badly placed for that position, or when the signal strengths disagree. A good fit doesn't prove the position is right. Estimates expire after 30 s.
 
-**Survey-in weight multiplier:** Nodes that have completed a GPS survey-in (`survey_complete = true`) receive a **3× weight** in the WLS solver. This reflects that their position is precisely known (sub-3m accuracy) rather than estimated from a live GPS fix. Deploy nodes with NEO-M9N receivers and allow the 10-minute survey-in to complete for best MLAT accuracy.
+**Node positions:** MLAT is only as good as the positions of the nodes, so give each GPS a clear view of the sky, or set a fixed node's location by hand. The solver has a **3× weight** for nodes that completed a GPS survey-in, but no node gets it today (see [the GPS notes](#critical-hardware-notes)), and a hand-set location doesn't either.
 
-The calibration utility fits `n` and `RSSI_REF` independently per node from a calibration flight, then writes `kestrel-server/analysis/calibration.yaml` which the trilateration engine loads at startup.
+The calibration utility fits `n` and `RSSI_REF` independently per node from a calibration flight, then writes `kestrel-server/analysis/calibration.yaml` which the trilateration engine loads at startup (see [Calibration](#calibration)).
 
 ---
 
@@ -733,11 +772,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and workflow.
 
 | Suite | Covers | Tests |
 |---|---|---|
-| KESTREL-NODE | Remote ID parser + wire formats, GPS (UBX, survey-in, jamming, altitude, signal strength), Wi-Fi NAN, Bluetooth HCI, SDR classifier + scanner, ADS-B, settings, MQTT fallback, radio health, unknown and expired values | 309 |
-| KESTREL Server | Alert engine, AGL, low-aircraft advisory, trilateration + threat scoring, RF pipeline, flights, registry, Remote ID identity, settings, node watchdog, radio status, notifier, aircraft feed, API key, late and unknown values, node location set by hand, deploy and update scripts | 354 |
+| KESTREL-NODE | Remote ID parser + wire formats, GPS (UBX, altitude, signal strength), Wi-Fi NAN, Bluetooth HCI, SDR classifier + scanner, ADS-B, settings, MQTT fallback, radio health, unknown and expired values | 309 |
+| KESTREL Server | Alert engine, AGL, low-aircraft advisory, trilateration + threat scoring, RF pipeline, flights, registry, Remote ID identity, settings, node watchdog, radio status, notifier, aircraft feed, API key, late and unknown values, node location set by hand, deploy and update scripts | 359 |
 | Calibration | Engine, collector, config writer | 31 |
 | Dashboard | Stale and failing data, dismissing alerts, reconnecting, reading pasted coordinates | 19 |
-| **Total** | | **713** |
+| **Total** | | **718** |
 
 CI runs the node, server and calibration suites plus the dashboard build on every push.
 

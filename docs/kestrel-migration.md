@@ -1,5 +1,12 @@
 # KESTREL migration (Phase 2 — infra rename)
 
+> **Done, kept for reference.** The fleet has been moved over and nothing here needs
+> running on a new install; use the [main README](../README.md#deployment) for that.
+> The table below still explains old names you may come across. The GitHub repo was
+> renamed once more afterwards and is now
+> [`project-kestrel-airspace`](https://github.com/RED-RED-RED/project-kestrel-airspace);
+> GitHub redirects the older addresses.
+
 This is the fleet cutover for the deep rename: **AEGIS/ARGUS → KESTREL** across
 directories, services, MQTT topics, env vars, paths, and node callsigns
 (`ARGUS-0x → KN-0x`). The code side is done on the `kestrel-migration` branch;
@@ -35,7 +42,7 @@ window (budget ~30 min). Pick a quiet time.
 1. Review and merge the `kestrel-migration` branch to `main`.
 2. Rename the GitHub repo `project-aegis-shield → project-kestrel`
    (Settings → General → Rename). GitHub redirects old URLs, but update local
-   remotes: `git remote set-url origin https://github.com/RED-RED-RED/project-kestrel.git`
+   remotes: `git remote set-url origin https://github.com/RED-RED-RED/project-kestrel-airspace.git`
 
 ## 1. Server
 
@@ -44,8 +51,8 @@ window (budget ~30 min). Pick a quiet time.
 cd <checkout>/aegis-server/docker && docker compose down
 
 # get the renamed code (re-clone, or pull the merged main and move the dir)
-cd ~ && git clone https://github.com/RED-RED-RED/project-kestrel.git
-cd project-kestrel/kestrel-server/docker
+cd ~ && git clone https://github.com/RED-RED-RED/project-kestrel-airspace.git
+cd project-kestrel-airspace/kestrel-server/docker
 cp <old>/.env .env            # carry over your real passwords/keys
 ```
 
@@ -78,8 +85,9 @@ sudo cp /var/lib/argus-node/survey.json /tmp/survey.json   # keep the position f
 Re-run the installer with the KN callsign and the new server name:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/RED-RED-RED/project-kestrel/main/scripts/deploy-kestrel-node.sh \
-  | sudo bash -s -- --node-id KN-01 --server-ip kestrel-server --mqtt-pass '<pass>'
+wget https://raw.githubusercontent.com/RED-RED-RED/project-kestrel-airspace/main/scripts/deploy-kestrel-node.sh
+sudo bash deploy-kestrel-node.sh --unattended \
+  --node-id KN-01 --server-ip kestrel-server --mqtt-password '<pass>'
 # repeat on the other nodes with --node-id KN-02, KN-03
 ```
 

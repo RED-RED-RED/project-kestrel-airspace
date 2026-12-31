@@ -38,8 +38,8 @@ several sweeps. That's how a DJI Avata 2's 5.8 GHz video looked on the bench.
        bands: ["2g4", "5g8"]
    ```
 
-   Then `sudo systemctl restart kestrel-node`. (A fresh deploy can write this with
-   `--enable-c5`.)
+   Then `sudo systemctl restart kestrel-node`. (The installer can write this for you:
+   answer `y` to its ESP32-C5 question, or pass `--enable-c5`.)
 4. **Check it:** the dashboard's System view shows a **C5** chip, and
    `journalctl -u kestrel-node | grep -i c5` shows "background learned".
 

@@ -1,8 +1,8 @@
 # /etc/kestrel-node/config.yaml
 # ============================================================
 # KESTREL Node Configuration
-# Hardware: Raspberry Pi 4 Model B (2 GB)
-# Copy to /etc/kestrel-node/config.yaml on each Pi node.
+# Reference only: deploy-kestrel-node.sh writes the real file.
+# Installing by hand: copy to /etc/kestrel-node/config.yaml on each node.
 # Override any value with environment variables (see settings.py).
 # ============================================================
 
@@ -17,7 +17,7 @@ mqtt:
                             #   Leave "" to disable. Requires Tailscale running on node + server.
   port: 1883
   connect_timeout_s: 10     # Switch to the other host if one doesn't connect within this many seconds
-  user: "kestrel"
+  user: "rid"               # The broker user the server deploy creates
   password: "changeme"
   tls: false
   topic_prefix: "kestrel"

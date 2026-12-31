@@ -3,21 +3,21 @@
 ## Repository layout
 
 ```
-project-kestrel/
+project-kestrel-airspace/
 ├── kestrel-node/        KESTREL sensor node (Python, runs on each Pi)
 ├── kestrel-server/      KESTREL central server (FastAPI + TimescaleDB)
-├── kestrel-dashboard/      KESTREL dashboard (React + Leaflet)
-├── calibration/       RSSI path-loss calibration utility
-├── scripts/           Deployment and maintenance scripts
-└── docs/              Architecture docs and hardware guides
+├── kestrel-dashboard/   KESTREL dashboard (React + Leaflet)
+├── calibration/         RSSI path-loss calibration utility
+├── scripts/             Deployment and maintenance scripts
+└── docs/                Hardware guides, screenshots, rename notes
 ```
 
 ## Development setup
 
 ```bash
 # Clone
-git clone https://github.com/RED-RED-RED/project-kestrel
-cd project-kestrel
+git clone https://github.com/RED-RED-RED/project-kestrel-airspace
+cd project-kestrel-airspace
 
 # Python deps (Python 3.12, matching the server container and CI)
 pip install -r kestrel-server/requirements-dev.txt
@@ -73,5 +73,6 @@ at top of each component file.
 **MQTT topics:** Always `kestrel/<node_id>/<message_type>` — never hardcode
 the prefix, use `settings.mqtt_topic_prefix`.
 
-**Naming:** KESTREL nodes, KESTREL server, KESTREL dashboard (UI). See README for
-the complete naming map.
+**Naming:** KESTREL nodes, KESTREL server, KESTREL dashboard (UI). The old
+AEGIS/ARGUS names and what replaced them are in
+[docs/kestrel-migration.md](docs/kestrel-migration.md).

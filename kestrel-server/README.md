@@ -23,7 +23,7 @@ API key, notification settings) and saves a timestamped backup beside it.
 
 By hand instead: `cp docker/.env.example docker/.env`, set the passwords, create
 `docker/mosquitto_passwd` (`mosquitto_passwd -c -b docker/mosquitto_passwd rid <MQTT_PASSWORD>`),
-build the dashboard (`cd ../kestrel-dashboard && npm install && npm run build`),
+build the dashboard (`cd ../kestrel-dashboard && npm ci && npm run build`),
 then `make server-up` from the repo root.
 
 ## Update
@@ -33,7 +33,9 @@ sudo bash scripts/update.sh server
 ```
 
 Pulls, rebuilds the dashboard, and rebuilds and restarts the API container. New
-tables and columns are added automatically at startup.
+tables and columns are added automatically at startup. It ends with a health check
+and exits with an error if a service doesn't come up. Update the server before the
+nodes.
 
 ## Ports
 

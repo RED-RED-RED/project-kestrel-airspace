@@ -15,7 +15,7 @@ needs its rtl-sdr 2.0.2 (Bookworm ships 0.6.0). Download the deploy script and
 run it (don't pipe it into bash: it asks questions):
 
 ```bash
-wget https://raw.githubusercontent.com/RED-RED-RED/project-kestrel/main/scripts/deploy-kestrel-node.sh
+wget https://raw.githubusercontent.com/RED-RED-RED/project-kestrel-airspace/main/scripts/deploy-kestrel-node.sh
 sudo bash deploy-kestrel-node.sh
 ```
 
@@ -45,9 +45,10 @@ sudo bash deploy-kestrel-node.sh --unattended \
 | `--enable-sdr` | off | RTL-SDR band scan (433 / 915 MHz / 1.2 GHz) |
 | `--enable-hackrf` | off | HackRF for 2.4 / 5.8 GHz (installs libhackrf + SoapySDR) |
 | `--enable-c5` | off | ESP32-C5 for 2.4 / 5.8 GHz, flashed first ([docs/esp32-c5.md](../docs/esp32-c5.md)) |
-| `--enable-adsb` | off | dump1090-fa on a second RTL-SDR ([docs/adsb.md](../docs/adsb.md)) |
+| `--enable-adsb` | off | dump1090-fa on its own RTL-SDR ([docs/adsb.md](../docs/adsb.md)) |
 | `--sdr-serial` / `--adsb-serial` | none | Which RTL-SDR does what, when there are two |
 | `--gps-mode` | `usb` | `uart` only for a legacy NEO-M8N on the Pi's UART (needs a reboot) |
+| `--repo` | this repo | Clone from a fork instead (first install only) |
 
 With two RTL-SDRs, each dongle needs its own serial number first (one-time
 `rtl_eeprom`). See [docs/adsb.md](../docs/adsb.md#multiple-rtl-sdrs-pin-them-by-serial);
@@ -78,7 +79,8 @@ iw reg get            # "country US" (00 disables most 5 GHz channels)
 ```
 
 Scanners start up to 60 s after boot: the agent waits for a GPS fix first.
-Indoors the GPS may not get one, which is fine for bench testing.
+Indoors the GPS may not get one, which is fine for bench testing; the location can
+be set by hand in the dashboard (**System → Settings → Node location**).
 
 ## Layout
 
@@ -104,7 +106,7 @@ kestrel-node/
 │   └── health.py            Per-radio live status for the heartbeat
 ├── publisher/
 │   ├── mqtt_client.py       MQTT publisher (queue, reconnect, LAN/Tailscale fallback)
-│   └── gps.py               u-blox UBX/NMEA daemon, survey-in, jamming/spoofing
+│   └── gps.py               GPS daemon: NMEA from any receiver, UBX from a u-blox
 ├── systemd/
 │   ├── kestrel-node.service
 │   └── setup_interfaces.sh  Puts the Wi-Fi adapters in monitor mode at start

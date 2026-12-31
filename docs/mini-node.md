@@ -32,7 +32,7 @@ gives the node crewed-aircraft awareness for the low-aircraft advisory instead.
    installer as usual:
 
    ```bash
-   wget https://raw.githubusercontent.com/RED-RED-RED/project-kestrel/main/scripts/deploy-kestrel-node.sh
+   wget https://raw.githubusercontent.com/RED-RED-RED/project-kestrel-airspace/main/scripts/deploy-kestrel-node.sh
    sudo bash deploy-kestrel-node.sh
    ```
 
@@ -44,6 +44,7 @@ gives the node crewed-aircraft awareness for the low-aircraft advisory instead.
    | Secondary Wi-Fi adapter (5 GHz) | blank |
    | Enable RTL-SDR scanner | `N` |
    | HackRF fitted | `N` |
+   | ESP32-C5 fitted | `N` |
    | ADS-B | `Y` (it says "second RTL-SDR"; with one dongle that's fine and no serial is needed) |
    | GPS mode | `usb` |
 
@@ -69,7 +70,7 @@ gives the node crewed-aircraft awareness for the low-aircraft advisory instead.
 
    then `sudo systemctl restart kestrel-node`. Re-running the installer regenerates
    the config, so make this edit again afterwards. Position and time work over NMEA;
-   the u-blox-only extras (jamming and spoofing indicators, survey-in) don't apply.
+   the u-blox-only spoofing indicator doesn't apply.
 
 5. **Tailscale**, as for any node, if it will be off-site (see the main README).
 
@@ -86,7 +87,8 @@ sudo journalctl -fu kestrel-node        # GPS fix, Wi-Fi, Bluetooth, ADS-B start
 ```
 
 Then the dashboard's System view. Scanners start up to 60 s after boot, once the
-GPS has a fix; indoors the BU-353S4 may need a window.
+GPS has a fix. Indoors the BU-353S4 may need a window; if it never gets a fix, set the
+node's location by hand in the dashboard under **System → Settings → Node location**.
 
 ## Notes
 
