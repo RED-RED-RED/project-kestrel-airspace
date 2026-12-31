@@ -41,7 +41,7 @@ warn() { echo -e "${YELLOW}  !${NC} $*"; }
 info() { echo -e "${BLUE}  →${NC} $*"; }
 step() { echo -e "\n${BOLD}[$1/8]${NC} $2"; }
 
-REPO_URL="https://github.com/RED-RED-RED/project-kestrel.git"
+REPO_URL="https://github.com/RED-RED-RED/project-kestrel-airspace.git"
 INSTALL_DIR="/opt/kestrel-node"
 CONFIG_DIR="/etc/kestrel-node"
 LOG_DIR="/var/log/kestrel-node"

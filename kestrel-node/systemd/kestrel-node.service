@@ -1,6 +1,6 @@
 [Unit]
 Description=KESTREL Node
-Documentation=https://github.com/RED-RED-RED/project-kestrel
+Documentation=https://github.com/RED-RED-RED/project-kestrel-airspace
 After=network-online.target
 Wants=network-online.target
 

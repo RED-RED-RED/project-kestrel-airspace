@@ -29,8 +29,13 @@ warn() { echo -e "${YELLOW}  !${NC} $*"; }
 info() { echo -e "${BLUE}  →${NC} $*"; }
 step() { echo -e "\n${BOLD}[$1/7]${NC} $2"; }
 
-REPO_URL="https://github.com/RED-RED-RED/project-kestrel.git"
-INSTALL_DIR="$(pwd)/project-kestrel"
+REPO_URL="https://github.com/RED-RED-RED/project-kestrel-airspace.git"
+INSTALL_DIR="$(pwd)/project-kestrel-airspace"
+# A server installed before the repo was renamed keeps its folder. A second
+# clone would get new passwords that don't match the existing database.
+if [[ ! -d "$INSTALL_DIR/.git" && -d "$(pwd)/project-kestrel/.git" ]]; then
+  INSTALL_DIR="$(pwd)/project-kestrel"
+fi
 DOCKER_DIR="kestrel-server/docker"
 
 # ── Argument parsing ─────────────────────────────────────────────────────

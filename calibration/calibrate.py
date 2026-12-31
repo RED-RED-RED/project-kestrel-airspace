@@ -290,8 +290,9 @@ def main():
             print(YELLOW("  Install matplotlib to generate plots: pip install matplotlib"))
 
     print(f"\n{GREEN('✓')} Calibration complete.\n")
-    print(DIM("  Restart the server to load the new calibration:"))
-    print(DIM("  cd server/docker && docker compose restart kestrel-server\n"))
+    print(DIM("  Rebuild the server to load the new calibration (a restart isn't enough)."))
+    print(DIM("  On the server, in the repo folder:"))
+    print(DIM("  sudo make server-rebuild\n"))
 
 
 if __name__ == "__main__":
