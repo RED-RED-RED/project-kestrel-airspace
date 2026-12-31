@@ -1,19 +1,15 @@
 """
 tests/test_gps.py
 =================
-Unit tests for GPS auto-detection, UBX message construction, survey state
-persistence, and NMEA validation.
+Unit tests for GPS auto-detection, UBX message construction and
+parsing, and NMEA validation.
 
 All tests run without real hardware — serial.Serial is mocked throughout.
 """
 
-import json
-import math
 import struct
-import tempfile
 import threading
 import time
-from pathlib import Path
 from unittest.mock import MagicMock, patch, call
 
 import pytest
@@ -25,20 +21,16 @@ from publisher.gps import (
     GPSDaemon,
     _probe_port,
     build_ubx,
+    build_ubx_cfg_enable,
     build_ubx_cfg_msg,
-    build_ubx_cfg_tmode3_svin,
-    build_ubx_cfg_tmode3_fixed,
     detect_gps_port,
     is_valid_nmea,
-    load_survey_state,
-    save_survey_state,
     _ubx_checksum,
-    _ecef_to_llh,
     UBX_SYNC1, UBX_SYNC2,
     UBX_CLASS_NAV, UBX_CLASS_CFG,
-    UBX_CFG_MSG, UBX_CFG_PRT, UBX_CFG_TMODE3,
-    UBX_NAV_STATUS, UBX_NAV_PVT, UBX_NAV_SVIN,
-    SVIN_MIN_DUR_S, SVIN_ACC_LIMIT_01MM,
+    UBX_CFG_MSG, UBX_CFG_PRT, UBX_CFG_VALSET, CFG_ITFM_ENABLE,
+    UBX_NAV_STATUS, UBX_NAV_PVT,
+    UBX_CLASS_MON, UBX_MON_RF,
 )
 
 
@@ -119,102 +111,10 @@ class TestUBXFrameConstruction:
         rates = payload[2:]   # skip class/id
         assert list(rates) == [5, 5, 5, 5, 5, 5]
 
-    def test_cfg_tmode3_svin_payload_size(self):
-        """CFG-TMODE3 payload is always 40 bytes."""
-        frame = build_ubx_cfg_tmode3_svin()
-        length = struct.unpack_from("<H", frame, 4)[0]
-        assert length == 40
-
-    def test_cfg_tmode3_svin_mode_flag(self):
-        """Survey-in: flags word bits 0-7 should equal 1."""
-        frame = build_ubx_cfg_tmode3_svin()
-        payload = frame[6:-2]
-        flags = struct.unpack_from("<H", payload, 2)[0]
-        mode = flags & 0xFF
-        assert mode == 1
-
-    def test_cfg_tmode3_svin_encodes_duration(self):
-        frame = build_ubx_cfg_tmode3_svin(min_dur_s=300)
-        payload = frame[6:-2]
-        # svinMinDur is at byte offset 24 in the payload
-        min_dur = struct.unpack_from("<I", payload, 24)[0]
-        assert min_dur == 300
-
-    def test_cfg_tmode3_svin_encodes_accuracy_limit(self):
-        frame = build_ubx_cfg_tmode3_svin(acc_limit_01mm=50000)
-        payload = frame[6:-2]
-        acc = struct.unpack_from("<I", payload, 28)[0]
-        assert acc == 50000
-
-    def test_cfg_tmode3_svin_default_values(self):
-        frame = build_ubx_cfg_tmode3_svin()
-        payload = frame[6:-2]
-        min_dur = struct.unpack_from("<I", payload, 24)[0]
-        acc_lim = struct.unpack_from("<I", payload, 28)[0]
-        assert min_dur == SVIN_MIN_DUR_S
-        assert acc_lim == SVIN_ACC_LIMIT_01MM
-
-    def test_cfg_tmode3_fixed_mode_flag(self):
-        """Fixed mode: flags word bits 0-7 = 2, bit 8 (LLA) = 1."""
-        frame = build_ubx_cfg_tmode3_fixed(51.5, -0.1, 10.0)
-        payload = frame[6:-2]
-        flags = struct.unpack_from("<H", payload, 2)[0]
-        assert (flags & 0xFF) == 2    # mode=fixed
-        assert (flags >> 8) & 1 == 1  # lla=1
-
-    def test_cfg_tmode3_fixed_encodes_lat_lon(self):
-        lat, lon = 51.477928, -0.001545
-        frame = build_ubx_cfg_tmode3_fixed(lat, lon, 5.0)
-        payload = frame[6:-2]
-        lat_i = struct.unpack_from("<i", payload, 4)[0]
-        lon_i = struct.unpack_from("<i", payload, 8)[0]
-        assert abs(lat_i - round(lat * 1e7)) <= 1
-        assert abs(lon_i - round(lon * 1e7)) <= 1
-
-    def test_cfg_tmode3_fixed_payload_size(self):
-        frame = build_ubx_cfg_tmode3_fixed(0.0, 0.0, 0.0)
-        length = struct.unpack_from("<H", frame, 4)[0]
-        assert length == 40
-
-
-# ── Survey state persistence ───────────────────────────────────────────────
-
-class TestSurveyStatePersistence:
-
-    def test_save_and_load_roundtrip(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "survey.json"
-            save_survey_state(51.4774, -0.0014, 1.23, alt_m=42.5, path=path)
-            data = load_survey_state(path)
-            assert data is not None
-            assert data["complete"] is True
-            assert abs(data["lat"]   - 51.4774) < 1e-6
-            assert abs(data["lon"]   - (-0.0014)) < 1e-6
-            assert abs(data["acc_m"] - 1.23) < 1e-4
-            assert abs(data["alt_m"] - 42.5) < 1e-3
-            assert "timestamp" in data
-
-    def test_load_missing_file_returns_none(self):
-        path = Path("/tmp/does_not_exist_kestrel_test.json")
-        assert load_survey_state(path) is None
-
-    def test_load_incomplete_survey_returns_none(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "survey.json"
-            path.write_text(json.dumps({"complete": False, "lat": 0.0, "lon": 0.0}))
-            assert load_survey_state(path) is None
-
-    def test_load_malformed_json_returns_none(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "survey.json"
-            path.write_text("not valid json {{{")
-            assert load_survey_state(path) is None
-
-    def test_save_creates_parent_directory(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "subdir" / "survey.json"
-            save_survey_state(0.0, 0.0, 1.0, path=path)
-            assert path.exists()
+    def test_enable_item_frame(self):
+        """Byte for byte what pyubx2 builds for the same request."""
+        assert build_ubx_cfg_enable(CFG_ITFM_ENABLE) == bytes.fromhex(
+            "b562068a0900000100000d00411001f956")
 
 
 # ── Port auto-detection ────────────────────────────────────────────────────
@@ -307,33 +207,67 @@ class TestPortAutoDetect:
 class TestGPSDaemonUBXParsing:
 
     def _daemon(self, tmp_path=None):
-        path = Path(tmp_path or "/tmp") / "survey.json"
-        return GPSDaemon(survey_state_path=path)
+        return GPSDaemon()
 
     def test_nav_status_ok_state(self):
         d = self._daemon()
         # UBX-NAV-STATUS layout: iTOW(I4) gpsFix(B) flags(B) fixStat(B) flags2(B) ...
-        # flags2 = 0b00001000 → bits 3-4 = spoofDetState=1 (ok), bits 6-7 = 0 (unknown)
+        # flags2 = 0b00001000 → bits 3-4 = spoofDetState=1 (ok)
         # Arguments: iTOW=0, gpsFix=3, flags=0, fixStat=0, flags2=0b00001000, ttff=0, msss=0
         payload = struct.pack("<IBBBBIi", 0, 3, 0, 0, 0b00001000, 0, 0)
         d._parse_nav_status(payload)
         assert d.spoofing_state == "ok"
-        assert d.jamming_state  == "unknown"
 
-    def test_nav_status_jamming_warning(self):
-        d = self._daemon()
-        # flags2: jammingState=2 (warning) → bits 6-7 = 0b10 → 0b10000000 = 0x80
-        payload = bytearray(16)
-        payload[7] = 0b10000000  # jammingState=2 (warning)
-        d._parse_nav_status(bytes(payload))
-        assert d.jamming_state == "warning"
+    @staticmethod
+    def _mon_rf(*jamming):
+        blocks = b"".join(bytes([i, j]) + bytes(22) for i, j in enumerate(jamming))
+        return bytes([0, len(jamming), 0, 0]) + blocks
 
-    def test_nav_status_jamming_critical(self):
+    @pytest.mark.parametrize("raw,state", [(0, "unknown"), (1, "ok"), (2, "warning"), (3, "critical")])
+    def test_mon_rf_jamming_state(self, raw, state):
         d = self._daemon()
-        payload = bytearray(16)
-        payload[7] = 0b11000000  # jammingState=3 (critical)
-        d._parse_nav_status(bytes(payload))
+        d._handle_ubx(UBX_CLASS_MON, UBX_MON_RF, self._mon_rf(raw))
+        assert d.jamming_state == state
+
+    def test_mon_rf_worst_band_counts(self):
+        d = self._daemon()
+        d._parse_mon_rf(self._mon_rf(1, 3))
         assert d.jamming_state == "critical"
+
+    def test_mon_rf_short_or_empty_ignored(self):
+        d = self._daemon()
+        for payload in (b"", b"\x00\x01", self._mon_rf(), self._mon_rf(3)[:4]):
+            d._parse_mon_rf(payload)
+        assert d.jamming_state is None
+
+    def test_rtk_status_is_not_jamming(self):
+        """NAV-STATUS bits 6-7 are the RTK status, once misread as jamming."""
+        d = self._daemon()
+        payload = bytearray(16)
+        payload[7] = 0b11000000
+        d._parse_nav_status(bytes(payload))
+        assert d.jamming_state is None
+
+    def test_indicator_logged_on_change_only(self, caplog):
+        d = self._daemon()
+        with caplog.at_level("INFO", logger="gps"):
+            for raw in (1, 2, 2, 2, 1, 1):
+                d._parse_mon_rf(self._mon_rf(raw))
+        assert [r.levelname for r in caplog.records] == ["WARNING", "INFO"]
+
+    def test_unplugged_receiver_drops_jamming(self):
+        d = self._daemon()
+        d._parse_mon_rf(self._mon_rf(3))
+        d._port_down("read error")
+        assert d.jamming_state is None
+
+    def test_init_turns_the_jamming_monitor_on(self):
+        ser = MagicMock()
+        with patch("publisher.gps.time.sleep"):
+            self._daemon()._init_ublox(ser)
+        sent = [c.args[0] for c in ser.write.call_args_list]
+        assert build_ubx_cfg_enable(CFG_ITFM_ENABLE) in sent
+        assert build_ubx_cfg_msg(UBX_CLASS_MON, UBX_MON_RF) in sent
 
     def test_nav_status_spoofing_detected(self):
         d = self._daemon()
@@ -348,59 +282,7 @@ class TestGPSDaemonUBXParsing:
         assert d.jamming_state  is None
         assert d.spoofing_state is None
 
-    def test_nav_svin_incomplete_ignored(self):
-        """Survey-in with valid=0 should not save state."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            d = self._daemon(tmpdir)
-            payload = bytearray(40)
-            # valid=0, active=1 — survey still running
-            struct.pack_into("<IIiiibbbbIIBB", payload, 0,
-                             0, 100, 0, 0, 0, 0, 0, 0, 0, 5000, 50, 0, 1)
-            d._parse_nav_svin(bytes(payload))
-            assert d.survey_complete is False
-
-    def test_nav_svin_complete_saves_state(self):
-        """survey_complete flag set and survey.json written on valid survey."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "survey.json"
-            d = GPSDaemon(survey_state_path=path)
-            # ECEF coords roughly corresponding to Greenwich Observatory
-            # (51.477°N, 0.0°W, ~65m)
-            # Approx ECEF: X=3980543, Y=12, Z=4966868 (cm → m * 100)
-            x_cm = int(3_980_543 * 100)
-            y_cm = int(12 * 100)
-            z_cm = int(4_966_868 * 100)
-            payload = bytearray(40)
-            struct.pack_into("<IIiiibbbbIIBB", payload, 0,
-                             0, 620, x_cm, y_cm, z_cm, 0, 0, 0, 0,
-                             12000, 680, 1, 0)  # valid=1, active=0
-            d._parse_nav_svin(bytes(payload))
-            assert d.survey_complete is True
-            assert path.exists()
-            saved = json.loads(path.read_text())
-            assert saved["complete"] is True
-            assert "lat" in saved and "lon" in saved
-
-    def test_nav_svin_not_repeated(self):
-        """Second call with valid survey does not overwrite completed state."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "survey.json"
-            d = GPSDaemon(survey_state_path=path)
-            d._survey_complete = True   # already completed
-            payload = bytearray(40)
-            struct.pack_into("<IIiiibbbbIIBB", payload, 0,
-                             0, 620, 0, 0, 6356752, 0, 0, 0, 0,
-                             5000, 100, 1, 0)
-            mtime_before = None
-            if path.exists():
-                mtime_before = path.stat().st_mtime
-            d._parse_nav_svin(bytes(payload))
-            # File should not have been written again
-            if mtime_before is not None:
-                assert path.stat().st_mtime == mtime_before
-
-
-# ── GPSDaemon heartbeat extras ─────────────────────────────────────────────
+# ── Heartbeat extras ───────────────────────────────────────────────────────
 
 class TestGPSDaemonHeartbeatExtras:
 
@@ -411,7 +293,6 @@ class TestGPSDaemonHeartbeatExtras:
         assert "gps_mode"        in extras
         assert "jamming_state"   in extras
         assert "spoofing_state"  in extras
-        assert "survey_complete" in extras
 
     def test_heartbeat_extras_defaults(self):
         d = GPSDaemon(port="/dev/ttyACM0", mode="usb")
@@ -420,7 +301,6 @@ class TestGPSDaemonHeartbeatExtras:
         assert extras["gps_mode"]        == "usb"
         assert extras["jamming_state"]   is None
         assert extras["spoofing_state"]  is None
-        assert extras["survey_complete"] is False
 
 
 # ── GPS config passthrough (Bug 1 regression) ──────────────────────────────
@@ -559,7 +439,7 @@ def _make_pvt_payload(
 class TestNavPVTParsing:
 
     def _daemon(self):
-        return GPSDaemon(survey_state_path=Path("/tmp/survey_pvt_test.json"))
+        return GPSDaemon()
 
     def test_fix_type_3_sets_has_fix_true(self):
         """fix_type=3 (3D fix) should set _has_fix=True."""
@@ -638,7 +518,7 @@ class TestNavPVTParsing:
 class TestHandleUBXDispatch:
 
     def _daemon(self):
-        return GPSDaemon(survey_state_path=Path("/tmp/survey_dispatch_test.json"))
+        return GPSDaemon()
 
     def test_handle_ubx_dispatches_nav_pvt(self):
         """_handle_ubx routes class=0x01 id=0x07 to _parse_nav_pvt."""
@@ -654,13 +534,6 @@ class TestHandleUBXDispatch:
         with patch.object(d, "_parse_nav_status") as mock_status:
             d._handle_ubx(UBX_CLASS_NAV, UBX_NAV_STATUS, b"\x00" * 16)
         mock_status.assert_called_once()
-
-    def test_handle_ubx_dispatches_nav_svin(self):
-        """_handle_ubx still routes 0x01/0x3B to _parse_nav_svin."""
-        d = self._daemon()
-        with patch.object(d, "_parse_nav_svin") as mock_svin:
-            d._handle_ubx(UBX_CLASS_NAV, UBX_NAV_SVIN, b"\x00" * 40)
-        mock_svin.assert_called_once()
 
     def test_handle_ubx_unknown_message_is_silently_ignored(self):
         """Unknown UBX class/id combinations must not raise."""
@@ -703,7 +576,7 @@ def _nav_pvt(alt_hae_m, fix_type=3):
 
 
 def _daemon(tmp_path):
-    return GPSDaemon(port="/dev/null", survey_state_path=tmp_path / "survey.json")
+    return GPSDaemon(port="/dev/null")
 
 
 class TestNodeAltitudeHAE:

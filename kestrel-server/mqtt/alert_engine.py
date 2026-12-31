@@ -92,6 +92,10 @@ UNIDENTIFIED_ALERT_INTERVAL_S = 600.0
 # been away for as long as a returning drone.
 UNCERTAIN_LINK_AFTER_S = 60.0
 
+# GPS jamming that comes and goes counts as one event until a node has been
+# free of it for this long.
+JAMMING_CLEAR_S = 600.0
+
 
 class AlertEngine:
     def __init__(self, settings: Settings):
@@ -110,6 +114,8 @@ class AlertEngine:
         self._unidentified_sent: dict[tuple[str, int], float] = {}
         # Uncertain RF links already alerted: contact_id → last heard
         self._uncertain_rf: dict[str, float] = {}
+        # GPS jamming under way: node_id → (level alerted, last reported)
+        self._jamming: dict[str, tuple[str, float]] = {}
 
     def _cleanup_dedup(self) -> None:
         """Purge stale dedup entries every 5 minutes to prevent unbounded growth."""
@@ -413,21 +419,23 @@ class AlertEngine:
 
     async def evaluate_heartbeat(self, hb: NodeHeartbeat):
         """
-        Evaluate a heartbeat for GPS jamming. Fires a MEDIUM alert when
-        jamming_state is set and not 'ok'. Deduplicated per node_id with
-        a 60 second suppression window.
+        Evaluate a heartbeat for GPS jamming. Fires a MEDIUM alert when it
+        starts and when it gets worse (warning to critical), not on every
+        heartbeat, since a noisy spot can stay that way for days.
         """
-        self._cleanup_dedup()
         # Only real indications. "unknown" means the receiver hasn't assessed
         # jamming yet (or can't), which isn't a reason to page anyone.
         if hb.jamming_state not in ("warning", "critical"):
             return
 
-        key = ("gps_jamming", None, hb.node_id)
-        now_ts = time.time()
-        if now_ts - self._dedup[key] < self.settings.alert_dedup_window_s:
+        now = time.time()
+        alerted, last = self._jamming.get(hb.node_id, ("", 0.0))
+        if now - last > JAMMING_CLEAR_S:
+            alerted = ""
+        if alerted in ("critical", hb.jamming_state):
+            self._jamming[hb.node_id] = (alerted, now)
             return
-        self._dedup[key] = now_ts
+        self._jamming[hb.node_id] = (hb.jamming_state, now)
 
         await self._emit({
             "level":    "medium",

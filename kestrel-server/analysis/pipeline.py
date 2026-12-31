@@ -30,7 +30,7 @@ from analysis.trilateration import (ESTIMATE_MAX_AGE_S, NodeObservation, Trilate
                                     TrilaterationResult)
 from analysis.threat_scoring import HIGH_THRESHOLD, ThreatScorer, ThreatFactors
 from analysis.unidentified import ID_TYPE, is_unidentified
-from core import node_location, runtime_settings as rt
+from core import runtime_settings as rt
 from core.config import Settings
 from models.schemas import DetectionEvent
 
@@ -87,15 +87,6 @@ class AnalysisPipeline:
         drone = event.drone
 
         # ── Step 1: Trilateration ──────────────────────────────────────────
-        # Fetch survey_complete for this node so the WLS weighting can
-        # apply a 3x confidence multiplier for surveyed nodes.
-        node_row = await conn.fetchrow(
-            "SELECT survey_complete FROM nodes WHERE node_id = $1", event.node_id
-        )
-        survey_complete = bool(node_row["survey_complete"]) if node_row else False
-        if node_location.manual(event.node_id):
-            survey_complete = False     # the survey was of the GPS position
-
         # Ranging needs a real signal strength and a node that knows where it is
         mlat: Optional[TrilaterationResult] = None
         if event.rssi is not None and event.node_position.lat is not None:
@@ -104,13 +95,12 @@ class AnalysisPipeline:
                 broadcast_lat = drone.lat,
                 broadcast_lon = drone.lon,
                 observation   = NodeObservation(
-                    node_id         = event.node_id,
-                    node_lat        = event.node_position.lat,
-                    node_lon        = event.node_position.lon,
-                    node_alt        = event.node_position.alt or 0.0,   # not used in 2-D
-                    rssi            = event.rssi,
-                    ts              = event.ts,
-                    survey_complete = survey_complete,
+                    node_id  = event.node_id,
+                    node_lat = event.node_position.lat,
+                    node_lon = event.node_position.lon,
+                    node_alt = event.node_position.alt or 0.0,   # not used in 2-D
+                    rssi     = event.rssi,
+                    ts       = event.ts,
                 ),
             )
 

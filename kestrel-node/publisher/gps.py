@@ -15,25 +15,20 @@ Auto-detect priority order:
   /dev/ttyAMA0  (UART fallback, legacy)
 
 u-blox NEO-M9N features (when device is identified by UBX-MON-VER response):
-  - UBX-NAV-STATUS enabled for jamming/spoofing indicators
-  - UBX-NAV-SVIN enabled for survey-in progress reporting
-  - Survey-in runs for 10 min / 3 m accuracy on first boot
-  - On subsequent boots, saved fixed position from survey.json is used
+  - UBX-NAV-STATUS enabled for the spoofing indicator
+  - UBX-MON-RF enabled for the jamming indicator, after switching on the
+    receiver's interference monitor (off by default)
   - Jamming and spoofing state included in heartbeat payload
-
-Survey state is persisted to /var/lib/kestrel-node/survey.json.
 
 Requires:
   pip install pyserial pynmea2
 """
 
-import json
 import logging
 import math
 import struct
 import threading
 import time
-from pathlib import Path
 from typing import Optional, Tuple
 
 import pynmea2
@@ -51,8 +46,6 @@ GPS_CANDIDATE_PORTS = [
     ("/dev/ttyAMA0", "uart"),  # UART fallback (legacy NEO-M8N)
 ]
 
-SURVEY_STATE_PATH = Path("/var/lib/kestrel-node/survey.json")
-
 # ── UBX protocol constants ─────────────────────────────────────────────────
 
 UBX_SYNC1 = 0xB5
@@ -67,10 +60,13 @@ UBX_CLASS_MON = 0x0A
 UBX_MON_VER    = 0x04   # Receiver / software version poll
 UBX_CFG_PRT    = 0x00   # Port configuration
 UBX_CFG_MSG    = 0x01   # Enable / disable periodic messages
-UBX_CFG_TMODE3 = 0x71   # Time mode 3 (survey-in / fixed)
-UBX_NAV_STATUS = 0x03   # Navigation status (fix, jamming, spoofing)
+UBX_CFG_VALSET = 0x8A   # Set configuration items (u-blox 9 and later)
+UBX_MON_RF     = 0x38   # RF front end, with the jamming state
+UBX_NAV_STATUS = 0x03   # Navigation status (fix, spoofing)
 UBX_NAV_PVT    = 0x07   # Position, velocity, time
-UBX_NAV_SVIN   = 0x3B   # Survey-in progress
+
+# Configuration item: the jamming / interference monitor (CFG-ITFM-ENABLE)
+CFG_ITFM_ENABLE = 0x1041000D
 
 # Standard NMEA sentences, as CFG-MSG class/id
 UBX_CLASS_NMEA = 0xF0
@@ -79,10 +75,6 @@ UBX_NMEA_GSV   = 0x03   # Satellites in view, with signal strength
 # Decode tables
 _SPOOF_STATE = {0: "unknown", 1: "ok", 2: "spoofing", 3: "multiple"}
 _JAM_STATE   = {0: "unknown", 1: "ok", 2: "warning",  3: "critical"}
-
-# Survey-in parameters
-SVIN_MIN_DUR_S       = 600    # 10 minutes
-SVIN_ACC_LIMIT_01MM  = 30000  # 3.0 m expressed in 0.1 mm units
 
 # Satellite signal reports older than this are dropped. SiRF receivers
 # (BU-353S4) send GSV only every 5 s; u-blox sends it every second.
@@ -124,98 +116,10 @@ def build_ubx_cfg_msg(msg_cls: int, msg_id: int, rate: int = 1) -> bytes:
     return build_ubx(UBX_CLASS_CFG, UBX_CFG_MSG, payload)
 
 
-def build_ubx_cfg_tmode3_svin(
-    min_dur_s: int = SVIN_MIN_DUR_S,
-    acc_limit_01mm: int = SVIN_ACC_LIMIT_01MM,
-) -> bytes:
-    """UBX-CFG-TMODE3: configure survey-in mode."""
-    # flags word: bits 0-7 = mode (1 = survey-in), bit 8 = lla (0 = ECEF)
-    payload = struct.pack(
-        "<BBHiiiBBBBIII8x",
-        0,             # version
-        0,             # reserved1
-        0x0001,        # flags: mode=1 (survey-in), lla=0
-        0, 0, 0,       # ecefX/Y/Z — unused in survey-in
-        0, 0, 0,       # HP extensions — unused
-        0,             # reserved2
-        0,             # fixedPosAcc — unused in survey-in
-        min_dur_s,     # svinMinDur (seconds)
-        acc_limit_01mm,# svinAccLimit (0.1 mm units)
-    )
-    return build_ubx(UBX_CLASS_CFG, UBX_CFG_TMODE3, payload)
-
-
-def build_ubx_cfg_tmode3_fixed(lat: float, lon: float, alt_m: float = 0.0) -> bytes:
-    """UBX-CFG-TMODE3: configure fixed position mode from survey result."""
-    # flags: mode=2 (fixed), bit 8 set → LLA coordinates
-    flags  = 0x0102
-    lat_i  = int(round(lat   * 1e7))   # degrees × 1e-7  (I4)
-    lon_i  = int(round(lon   * 1e7))
-    alt_cm = int(round(alt_m * 100))   # metres → cm     (I4)
-    payload = struct.pack(
-        "<BBHiiiBBBBIII8x",
-        0,        # version
-        0,        # reserved1
-        flags,    # mode=fixed, lla=1
-        lat_i,    # lat (deg × 1e-7)
-        lon_i,    # lon (deg × 1e-7)
-        alt_cm,   # alt (cm)
-        0, 0, 0,  # HP extensions
-        0,        # reserved2
-        10,       # fixedPosAcc: 1.0 mm (0.1 mm units)
-        0,        # svinMinDur — unused in fixed mode
-        0,        # svinAccLimit — unused in fixed mode
-    )
-    return build_ubx(UBX_CLASS_CFG, UBX_CFG_TMODE3, payload)
-
-
-# ── Survey state persistence ───────────────────────────────────────────────
-
-def load_survey_state(path: Path = SURVEY_STATE_PATH) -> Optional[dict]:
-    """Load survey.json if it exists and complete=true. Returns dict or None."""
-    try:
-        if path.exists():
-            with open(path) as f:
-                data = json.load(f)
-            if data.get("complete"):
-                return data
-    except Exception as e:
-        log.warning(f"Could not load survey state: {e}")
-    return None
-
-
-def save_survey_state(
-    lat: float,
-    lon: float,
-    acc_m: float,
-    alt_m: float = 0.0,
-    path: Path = SURVEY_STATE_PATH,
-) -> None:
-    """Write survey completion state to survey.json atomically (write-then-rename)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    data = {
-        "complete":  True,
-        "lat":       lat,
-        "lon":       lon,
-        "alt_m":     alt_m,
-        "acc_m":     acc_m,
-        "timestamp": time.time(),
-    }
-    tmp_path = path.with_suffix(".tmp")
-    try:
-        with open(tmp_path, "w") as f:
-            json.dump(data, f)
-        tmp_path.replace(path)   # atomic on POSIX; safe on Windows too in Python 3.3+
-        log.info(
-            f"Survey state saved: lat={lat:.7f} lon={lon:.7f} "
-            f"alt={alt_m:.1f}m acc={acc_m:.3f}m"
-        )
-    except Exception as e:
-        log.error(f"Could not save survey state: {e}")
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except Exception:
-            pass
+def build_ubx_cfg_enable(key: int) -> bytes:
+    """UBX-CFG-VALSET: switch on one on/off configuration item, in RAM only."""
+    # Payload: version(1) layers(1, bit 0 = RAM) reserved(2) key(4) value(1)
+    return build_ubx(UBX_CLASS_CFG, UBX_CFG_VALSET, struct.pack("<BBHIB", 0, 1, 0, key, 1))
 
 
 # ── NMEA altitude ──────────────────────────────────────────────────────────
@@ -359,38 +263,6 @@ def detect_gps_port(
     )
 
 
-# ── ECEF → geodetic helper ─────────────────────────────────────────────────
-
-def _ecef_to_llh(x: float, y: float, z: float) -> Tuple[float, float, float]:
-    """
-    Convert ECEF coordinates (metres) to geodetic lat / lon / alt (WGS-84).
-    Uses iterative Bowring method.
-    """
-    a   = 6_378_137.0           # WGS-84 semi-major axis (m)
-    f   = 1 / 298.257_223_563   # flattening
-    b   = a * (1 - f)
-    e2  = 1 - (b / a) ** 2     # eccentricity²
-
-    lon = math.atan2(y, x)
-    p   = math.sqrt(x * x + y * y)
-    lat = math.atan2(z, p * (1 - e2))
-
-    for _ in range(5):
-        sin_lat = math.sin(lat)
-        N       = a / math.sqrt(1 - e2 * sin_lat ** 2)
-        lat     = math.atan2(z + e2 * N * sin_lat, p)
-
-    sin_lat = math.sin(lat)
-    cos_lat = math.cos(lat)
-    N       = a / math.sqrt(1 - e2 * sin_lat ** 2)
-    if abs(cos_lat) > 1e-10:
-        alt = p / cos_lat - N
-    else:
-        alt = abs(z) / abs(sin_lat) - N * (1 - e2)
-
-    return math.degrees(lat), math.degrees(lon), alt
-
-
 def _age(at: Optional[float]) -> float:
     """Seconds since a monotonic time, infinite if it never happened."""
     return math.inf if at is None else time.monotonic() - at
@@ -406,8 +278,8 @@ def _duration(seconds: float) -> str:
 class GPSDaemon:
     """
     Thread-safe GPS daemon. Reads NMEA sentences and, on u-blox devices,
-    parses UBX binary frames for jamming / spoofing indicators and
-    survey-in status.
+    parses UBX binary frames for position and the jamming / spoofing
+    indicators.
 
     Call run(stop_event) in a background thread.
     """
@@ -418,13 +290,11 @@ class GPSDaemon:
         baud: int = 9600,
         mode: str = "usb",
         auto_detect: bool = True,
-        survey_state_path: Path = SURVEY_STATE_PATH,
     ):
         self.port              = port
         self.baud              = baud
         self.mode              = mode
         self.auto_detect       = auto_detect
-        self._survey_state_path = survey_state_path
 
         self._lock       = threading.Lock()
         # Last known position, None until the first fix
@@ -447,7 +317,6 @@ class GPSDaemon:
         self._is_ublox:       bool           = False
         self._jamming_state:  Optional[str]  = None
         self._spoofing_state: Optional[str]  = None
-        self._survey_complete: bool          = False
         # Set once UBX-NAV-PVT arrives; from then on it is the altitude
         # authority and NMEA only fills in when it can also give HAE.
         self._pvt_seen:       bool           = False
@@ -522,10 +391,6 @@ class GPSDaemon:
     def spoofing_state(self) -> Optional[str]:
         with self._lock: return self._spoofing_state
 
-    @property
-    def survey_complete(self) -> bool:
-        return self._survey_complete
-
     def wait_for_fix(self, timeout: float = 60) -> bool:
         return self._fix_event.wait(timeout=timeout)
 
@@ -545,7 +410,7 @@ class GPSDaemon:
             "ublox": self._is_ublox,
         }
         if self._is_ublox:
-            detail.update(jamming=jam, spoofing=spoof, survey=self._survey_complete)
+            detail.update(jamming=jam, spoofing=spoof)
         if not self._port_open:
             state, err = "down", self._port_error or "GPS serial port not open"
         elif _age(self._last_rx) > FIX_MAX_AGE_S:
@@ -571,6 +436,7 @@ class GPSDaemon:
             self._port_open, self._port_error = False, reason
             self._has_fix = False
             self._satellites = 0
+            self._jamming_state = self._spoofing_state = None
 
     def heartbeat_extras(self) -> dict:
         """Extra fields to merge into the MQTT heartbeat payload."""
@@ -579,7 +445,6 @@ class GPSDaemon:
             "gps_mode":        self._active_mode,
             "jamming_state":   self.jamming_state,
             "spoofing_state":  self.spoofing_state,
-            "survey_complete": self._survey_complete,
         }
 
     # ── Run loop ───────────────────────────────────────────────────────────
@@ -614,8 +479,6 @@ class GPSDaemon:
                     if self._is_ublox:
                         self._init_ublox(ser)
 
-                    svin_last_poll = 0.0
-
                     while not stop_event.is_set():
                         try:
                             byte = ser.read(1)
@@ -635,13 +498,6 @@ class GPSDaemon:
                                 next_b = ser.read(1)
                                 if next_b and next_b[0] == UBX_SYNC2:
                                     self._recv_ubx(ser)
-
-                            # Poll UBX-NAV-SVIN every 30 s while survey pending
-                            if (self._is_ublox
-                                    and not self._survey_complete
-                                    and time.time() - svin_last_poll > 30):
-                                ser.write(build_ubx(UBX_CLASS_NAV, UBX_NAV_SVIN, b""))
-                                svin_last_poll = time.time()
 
                         except OSError as e:        # includes SerialException
                             log.warning(f"GPS read error: {e}")
@@ -680,39 +536,21 @@ class GPSDaemon:
         ser.write(build_ubx_cfg_msg(UBX_CLASS_NAV, UBX_NAV_PVT, rate=1))
         time.sleep(0.05)
 
-        # Enable UBX-NAV-STATUS (jamming + spoofing indicators), 1 Hz
+        # Enable UBX-NAV-STATUS (spoofing indicator), 1 Hz
         ser.write(build_ubx_cfg_msg(UBX_CLASS_NAV, UBX_NAV_STATUS, rate=1))
         time.sleep(0.05)
 
-        # Enable UBX-NAV-SVIN (survey-in progress), 1 Hz
-        ser.write(build_ubx_cfg_msg(UBX_CLASS_NAV, UBX_NAV_SVIN, rate=1))
+        # Jamming: the receiver only judges it with its interference monitor
+        # on. Older receivers (NEO-M8N) don't know these two and ignore them.
+        ser.write(build_ubx_cfg_enable(CFG_ITFM_ENABLE))
+        time.sleep(0.05)
+        ser.write(build_ubx_cfg_msg(UBX_CLASS_MON, UBX_MON_RF, rate=1))
         time.sleep(0.05)
 
         # Make sure NMEA GSV (satellite signal strengths) is on, 1 Hz
         ser.write(build_ubx_cfg_msg(UBX_CLASS_NMEA, UBX_NMEA_GSV, rate=1))
         time.sleep(0.05)
 
-        # Survey-in vs. fixed-position mode
-        survey = load_survey_state(self._survey_state_path)
-        if survey:
-            log.info(
-                f"Restoring saved fixed position: "
-                f"lat={survey['lat']:.7f} lon={survey['lon']:.7f} "
-                f"acc={survey['acc_m']:.3f}m"
-            )
-            self._survey_complete = True
-            cmd = build_ubx_cfg_tmode3_fixed(
-                survey["lat"], survey["lon"], survey.get("alt_m", 0.0)
-            )
-        else:
-            log.info(
-                f"Starting survey-in (min {SVIN_MIN_DUR_S} s, "
-                f"target {SVIN_ACC_LIMIT_01MM / 10000:.1f} m accuracy)"
-            )
-            cmd = build_ubx_cfg_tmode3_svin()
-
-        ser.write(cmd)
-        time.sleep(0.1)
         log.info("u-blox initialisation complete")
 
     # ── UBX frame receiver ─────────────────────────────────────────────────
@@ -736,8 +574,8 @@ class GPSDaemon:
             self._parse_nav_status(payload)
         elif cls == UBX_CLASS_NAV and msg_id == UBX_NAV_PVT:
             self._parse_nav_pvt(payload)
-        elif cls == UBX_CLASS_NAV and msg_id == UBX_NAV_SVIN:
-            self._parse_nav_svin(payload)
+        elif cls == UBX_CLASS_MON and msg_id == UBX_MON_RF:
+            self._parse_mon_rf(payload)
 
     # ── UBX-NAV-STATUS ─────────────────────────────────────────────────────
 
@@ -749,24 +587,43 @@ class GPSDaemon:
         flags2 bit layout:
           bits 0-1 : psmState
           bits 3-4 : spoofDetState  (0=unknown, 1=ok, 2=spoofing, 3=multiple)
-          bits 6-7 : jammingState   (0=unknown, 1=ok, 2=warning, 3=critical)
+          bits 6-7 : carrSoln       (RTK status, not used)
         """
         if len(payload) < 16:
             return
-        flags2      = payload[7]
-        spoof_raw   = (flags2 >> 3) & 0x03
-        jam_raw     = (flags2 >> 6) & 0x03
-        spoof_str   = _SPOOF_STATE.get(spoof_raw, "unknown")
-        jam_str     = _JAM_STATE.get(jam_raw, "unknown")
+        self._set_indicator("spoofing", _SPOOF_STATE[(payload[7] >> 3) & 0x03])
 
+    # ── UBX-MON-RF ─────────────────────────────────────────────────────────
+
+    def _parse_mon_rf(self, payload: bytes) -> None:
+        """
+        UBX-MON-RF payload (4 + 24 per RF block):
+          version(1) nBlocks(1) reserved(2), then per block
+          blockId(1) flags(1) ...
+
+        flags bits 0-1 : jammingState  (0=unknown, 1=ok, 2=warning, 3=critical)
+
+        It stays unknown until the receiver has had a good fix. With several
+        blocks (one per band) the worst one counts.
+        """
+        if len(payload) < 4:
+            return
+        flags = payload[5:4 + 24 * payload[1]:24]
+        if flags:
+            self._set_indicator("jamming", _JAM_STATE[max(f & 0x03 for f in flags)])
+
+    def _set_indicator(self, kind: str, state: str) -> None:
+        """Store the "jamming" or "spoofing" state, logging only when it changes."""
+        attr = f"_{kind}_state"
         with self._lock:
-            self._spoofing_state = spoof_str
-            self._jamming_state  = jam_str
-
-        if jam_str not in ("ok", "unknown"):
-            log.warning(f"GPS jamming detected on {self._active_port}: {jam_str}")
-        if spoof_str not in ("ok", "unknown"):
-            log.warning(f"GPS spoofing detected on {self._active_port}: {spoof_str}")
+            before = getattr(self, attr)
+            setattr(self, attr, state)
+        if state == before:
+            return
+        if state not in ("ok", "unknown"):
+            log.warning(f"GPS {kind} indicated on {self._active_port}: {state}")
+        elif before not in (None, "ok", "unknown"):
+            log.info(f"GPS {kind} no longer indicated on {self._active_port}")
 
     # ── UBX-NAV-PVT ────────────────────────────────────────────────────────
 
@@ -811,45 +668,6 @@ class GPSDaemon:
                 self._fix_event.set()
             else:
                 self._has_fix = False
-
-    # ── UBX-NAV-SVIN ──────────────────────────────────────────────────────
-
-    def _parse_nav_svin(self, payload: bytes) -> None:
-        """
-        UBX-NAV-SVIN payload (40 bytes):
-          iTOW(4) dur(4) meanX(4) meanY(4) meanZ(4)
-          meanXHP(1) meanYHP(1) meanZHP(1) reserved(1)
-          meanAcc(4) obs(4) valid(1) active(1) reserved2(2)
-
-        When survey completes (valid=1, active=0), converts ECEF to LLH
-        and persists the result.
-        """
-        if len(payload) < 40:
-            return
-        (itow, dur,
-         mean_x, mean_y, mean_z,
-         _xhp, _yhp, _zhp, _,
-         mean_acc, obs, valid, active) = struct.unpack_from(
-            "<IIiiibbbbIIBB", payload
-        )
-
-        acc_m = mean_acc / 10000.0   # 0.1 mm units → metres
-        log.debug(
-            f"Survey-in: dur={dur}s acc={acc_m:.3f}m obs={obs} "
-            f"valid={valid} active={active}"
-        )
-
-        if valid and not active and not self._survey_complete:
-            # Convert ECEF (cm from receiver) to geodetic
-            lat, lon, alt_m = _ecef_to_llh(
-                mean_x * 0.01, mean_y * 0.01, mean_z * 0.01
-            )
-            log.info(
-                f"Survey-in COMPLETE after {dur} s: "
-                f"lat={lat:.7f} lon={lon:.7f} alt={alt_m:.1f}m acc={acc_m:.3f}m"
-            )
-            self._survey_complete = True
-            save_survey_state(lat, lon, acc_m, alt_m, self._survey_state_path)
 
     # ── NMEA GSV: satellites and signal strength ───────────────────────────
 
@@ -904,7 +722,7 @@ class GPSDaemon:
                     self._lat       = float(msg.latitude)
                     self._lon       = float(msg.longitude)
                     alt, is_hae = gga_alt_hae(msg)
-                    # Node altitude is always HAE (matches UBX-NAV-PVT, survey-in,
+                    # Node altitude is always HAE (matches UBX-NAV-PVT,
                     # Remote ID geodetic and ADS-B geometric altitude). A GGA
                     # with no geoid separation can only give MSL (~27 m off in
                     # Nebraska), so it's used only when no UBX source exists.

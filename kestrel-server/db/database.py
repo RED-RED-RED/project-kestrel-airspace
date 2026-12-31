@@ -94,7 +94,6 @@ async def _create_schema(pool: Pool):
                 radios          TEXT[],
                 jamming_state   VARCHAR,
                 spoofing_state  VARCHAR,
-                survey_complete BOOLEAN DEFAULT FALSE,
                 created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
             );
         """)
@@ -105,7 +104,6 @@ async def _create_schema(pool: Pool):
             ("radio_status",    "JSONB"),
             ("radio_status_at", "TIMESTAMPTZ"),
             ("spoofing_state",  "VARCHAR"),
-            ("survey_complete", "BOOLEAN DEFAULT FALSE"),
         ]:
             try:
                 await conn.execute(

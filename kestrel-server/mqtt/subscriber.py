@@ -423,11 +423,11 @@ class MQTTSubscriber:
                     node_id, status, last_seen,
                     lat, lon, alt, gps_fix, satellites,
                     cpu_pct, mem_pct, disk_pct, temp_c, uptime_s,
-                    radios, jamming_state, spoofing_state, survey_complete,
+                    radios, jamming_state, spoofing_state,
                     radio_status, radio_status_at
                 ) VALUES ($1, 'online', to_timestamp($2), $3, $4, $5, $6, $7,
-                          $8, $9, $10, $11, $12, $13, $14, $15, $16,
-                          $17::jsonb, CASE WHEN $17::jsonb IS NULL THEN NULL ELSE to_timestamp($2) END)
+                          $8, $9, $10, $11, $12, $13, $14, $15,
+                          $16::jsonb, CASE WHEN $16::jsonb IS NULL THEN NULL ELSE to_timestamp($2) END)
                 ON CONFLICT (node_id) DO UPDATE SET
                     status          = 'online',
                     last_seen       = to_timestamp($2),
@@ -446,10 +446,9 @@ class MQTTSubscriber:
                     -- Missing on small heartbeats from newer nodes: keep the last value
                     jamming_state   = COALESCE($14, nodes.jamming_state),
                     spoofing_state  = COALESCE($15, nodes.spoofing_state),
-                    survey_complete = COALESCE($16, nodes.survey_complete),
                     -- Full radio status rides on some heartbeats only: keep the last one
-                    radio_status    = COALESCE($17::jsonb, nodes.radio_status),
-                    radio_status_at = CASE WHEN $17::jsonb IS NULL THEN nodes.radio_status_at
+                    radio_status    = COALESCE($16::jsonb, nodes.radio_status),
+                    radio_status_at = CASE WHEN $16::jsonb IS NULL THEN nodes.radio_status_at
                                            ELSE to_timestamp($2) END
                 -- Never let an older heartbeat replace a newer one (unless the
                 -- stored time is in the future, from a bad clock)
@@ -471,7 +470,6 @@ class MQTTSubscriber:
                 hb.radios or [],
                 hb.jamming_state,
                 hb.spoofing_state,
-                hb.gps.get("survey_complete"),
                 json.dumps(hb.radio_status, separators=(",", ":")) if hb.radio_status is not None else None,
             )
 

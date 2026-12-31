@@ -70,7 +70,7 @@ gives the node crewed-aircraft awareness for the low-aircraft advisory instead.
 
    then `sudo systemctl restart kestrel-node`. Re-running the installer regenerates
    the config, so make this edit again afterwards. Position and time work over NMEA;
-   the u-blox-only spoofing indicator doesn't apply.
+   the u-blox-only spoofing and jamming indicators don't apply.
 
 5. **Tailscale**, as for any node, if it will be off-site (see the main README).
 

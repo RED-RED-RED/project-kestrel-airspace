@@ -26,9 +26,9 @@ def _hb(radio_status=None, **kw):
                          system={}, radios=["wifi"], radio_status=radio_status, **kw)
 
 
-def _gps(jam="ok", spoof="ok", survey=True):
+def _gps(jam="ok", spoof="ok"):
     return {"id": "gps", "kind": "gps", "label": "GPS", "state": "running",
-            "detail": {"jamming": jam, "spoofing": spoof, "survey": survey}}
+            "detail": {"jamming": jam, "spoofing": spoof}}
 
 
 def _radio(state, rid="wifi_5g", label="Wi-Fi 5 GHz", error=None):
@@ -45,11 +45,10 @@ def test_old_heartbeat_still_parses():
     assert hb.radio_status is None and hb.jamming_state is None
 
 
-def test_gps_entry_fills_jamming_spoofing_survey():
-    hb = _hb([_gps(jam="critical", spoof="spoofing", survey=True)])
+def test_gps_entry_fills_jamming_spoofing():
+    hb = _hb([_gps(jam="critical", spoof="spoofing")])
     assert hb.jamming_state == "critical"
     assert hb.spoofing_state == "spoofing"
-    assert hb.gps["survey_complete"] is True
 
 
 # ── RadioWatch ──────────────────────────────────────────────────────────────
@@ -125,6 +124,28 @@ async def test_jamming_alert_only_on_real_indication():
     assert seen == []
     await eng.evaluate_heartbeat(_hb([_gps(jam="critical")]))
     assert seen and seen[0]["category"] == "gps_jamming"
+
+
+@pytest.mark.asyncio
+async def test_jamming_alerts_once_until_it_worsens_or_clears(monkeypatch):
+    eng, seen = _engine()
+    clock = [1000.0]
+    monkeypatch.setattr("mqtt.alert_engine.time.time", lambda: clock[0])
+
+    async def report(state, after):
+        clock[0] += after
+        await eng.evaluate_heartbeat(_hb([_gps(jam=state)]))
+        return len(seen)
+
+    assert await report("warning", 0) == 1
+    for _ in range(30):                                 # half an hour of the same
+        assert await report("warning", 60) == 1
+    assert await report("ok", 60) == 1
+    assert await report("warning", 60) == 1             # flickering is one event
+    assert await report("critical", 60) == 2            # worse
+    assert await report("warning", 60) == 2
+    await report("ok", 60)
+    assert await report("warning", 601) == 3            # gone for 10 min, then back
 
 
 def test_radio_down_settings():

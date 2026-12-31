@@ -81,7 +81,7 @@ async def process(age_s):
     """One detection by a single node, with a stored estimate of this age."""
     p, conn = AnalysisPipeline(Settings()), AsyncMock()
     conn.fetchrow.return_value = {
-        "drone_id": "D1", "survey_complete": False, "operator_id": "OP-12345", "pos_at": None,
+        "drone_id": "D1", "operator_id": "OP-12345", "pos_at": None,
         "mlat_mismatch_m": 900.0, "mlat_quality": "ok",
         "mlat_at": None if age_s is None else datetime.fromtimestamp(T0 - age_s, timezone.utc)}
     scores = []

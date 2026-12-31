@@ -89,7 +89,7 @@ async def test_no_ranging_without_signal_strength_or_node_position(sub, kw):
     p = AnalysisPipeline(Settings())
     calls = []
     p._trilat.update = lambda **k: calls.append(k)
-    sub.conn.fetchrow.return_value = {"drone_id": "D1", "threat_score": None, "pos_at": None, "survey_complete": False,
+    sub.conn.fetchrow.return_value = {"drone_id": "D1", "threat_score": None, "pos_at": None,
                                       "detecting_nodes": ["KN-01"], "operator_id": "OP-12345"}
     await p.process(event({"lat": 40.0, "lon": -100.0}, **kw), sub.conn)
     assert calls == []

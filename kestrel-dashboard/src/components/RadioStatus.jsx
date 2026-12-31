@@ -136,8 +136,7 @@ function detailText(r) {
       // "no fix" shows as the reason line when it applies
       const parts = [gpsSignal(d), ...(d.fix ? ['fix'] : [])]
       if (d.ublox) {
-        parts.push(`jamming ${d.jamming || '—'}`, `spoofing ${d.spoofing || '—'}`,
-                   d.survey ? 'survey done' : 'survey pending')
+        parts.push(`jamming ${d.jamming || '—'}`, `spoofing ${d.spoofing || '—'}`)
       }
       return parts.join(' · ')
     }

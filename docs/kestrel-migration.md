@@ -74,12 +74,10 @@ Open `http://kestrel-server/` — dashboard should load (still no nodes yet).
 
 ## 2. Each node (KN-01, KN-02, KN-03)
 
-Cleanest path is a fresh re-deploy to the new paths. **Preserve the survey**
-first so the node keeps its calibrated position:
+Cleanest path is a fresh re-deploy to the new paths. Stop the old service first:
 
 ```bash
 sudo systemctl stop argus-node && sudo systemctl disable argus-node
-sudo cp /var/lib/argus-node/survey.json /tmp/survey.json   # keep the position fix
 ```
 
 Re-run the installer with the KN callsign and the new server name:
@@ -91,10 +89,9 @@ sudo bash deploy-kestrel-node.sh --unattended \
 # repeat on the other nodes with --node-id KN-02, KN-03
 ```
 
-Restore the survey and restart:
+Restart and check:
 
 ```bash
-sudo cp /tmp/survey.json /var/lib/kestrel-node/survey.json
 sudo systemctl restart kestrel-node
 journalctl -u kestrel-node -f    # expect: publishing kestrel/KN-01/detection …
 ```

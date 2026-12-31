@@ -167,7 +167,7 @@ def test_adsb_unreachable_is_down():
 
 def _gps(tmp_path):
     from publisher.gps import GPSDaemon
-    return GPSDaemon(port="/dev/null", survey_state_path=tmp_path / "s.json")
+    return GPSDaemon(port="/dev/null")
 
 
 def test_gps_states(tmp_path):
@@ -196,7 +196,7 @@ def _realistic_status():
     return [
         {"id": "gps", "kind": "gps", "label": "GPS", "state": "running",
          "detail": {"port": "/dev/ttyGPS", "sats": 14, "fix": True, "ublox": True,
-                    "jamming": "ok", "spoofing": "ok", "survey": True}},
+                    "jamming": "ok", "spoofing": "ok"}},
         {"id": "wifi_2g", "kind": "wifi", "label": "Wi-Fi 2.4 GHz", "state": "running", "since": now,
          "detail": {"iface": "wlan1", "channels": [1, 6, 11], "frames_per_min": 2400,
                     "rid_10m": 3, "hop_errors_per_min": 0}},

@@ -87,7 +87,7 @@ class NodeHeartbeat(BaseModel):
     gps: dict
     system: dict
     radios:         list[str] = []
-    jamming_state:  Optional[str] = None   # GPS jamming indicator from UBX-NAV-STATUS
+    jamming_state:  Optional[str] = None   # GPS jamming indicator from UBX-MON-RF
     spoofing_state: Optional[str] = None   # GPS spoofing indicator from UBX-NAV-STATUS
     # Live per-radio health (node scanner/health.py). Present on the full
     # status heartbeats (about once a minute, or on any state change).
@@ -98,14 +98,12 @@ class NodeHeartbeat(BaseModel):
         g["lat"], g["lon"] = known_position(g.get("lat"), g.get("lon"))
         if self.v < 2 and g.get("alt") == 0.0:
             g["alt"] = None
-        # Newer nodes carry GPS jamming/spoofing/survey in the GPS radio entry.
+        # Newer nodes carry GPS jamming/spoofing in the GPS radio entry.
         for r in self.radio_status or []:
             if r.get("id") == "gps":
                 d = r.get("detail") or {}
                 self.jamming_state  = self.jamming_state  or d.get("jamming")
                 self.spoofing_state = self.spoofing_state or d.get("spoofing")
-                if "survey" in d and "survey_complete" not in self.gps:
-                    self.gps["survey_complete"] = bool(d["survey"])
 
 
 class NodeOut(BaseModel):

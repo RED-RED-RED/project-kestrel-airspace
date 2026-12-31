@@ -220,7 +220,7 @@ def clock(monkeypatch):
 
 @pytest.fixture
 def gps(tmp_path):
-    return GPSDaemon(port="/dev/null", survey_state_path=tmp_path / "survey.json")
+    return GPSDaemon(port="/dev/null")
 
 
 def _rmc(status="A"):

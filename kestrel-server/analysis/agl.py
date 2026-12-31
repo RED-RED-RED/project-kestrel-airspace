@@ -7,7 +7,7 @@ alerts, threat scoring and flight history all agree.
 Datums (why the subtraction is valid):
   * Remote ID geodetic altitude is WGS-84 height above ellipsoid (HAE).
   * ADS-B geometric altitude (dump1090 alt_geom) is WGS-84 HAE.
-  * A u-blox node reports its own height as HAE (UBX-NAV-PVT / survey-in).
+  * A u-blox node reports its own height as HAE (UBX-NAV-PVT).
 So target HAE minus node HAE is height above the node's ground. A node on the
 NMEA path reports MSL instead; that leaves a geoid offset (~27 m in eastern
 Nebraska) in the estimate.

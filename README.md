@@ -124,7 +124,7 @@ heartbeat      ─── MQTT ───►    │── alert_engine.evaluate   
 
 Leave the node's `mqtt.topic_prefix` at `kestrel`: the server only listens to topics under `kestrel/`.
 
-**Per-radio status (`radio_status`).** One entry per radio (GPS, Wi-Fi 2.4 / 5 GHz, Bluetooth, each SDR or ESP32-C5, ADS-B), each with a state of `running`, `degraded` (working but missing something, e.g. no GPS fix or Bluetooth Long Range off), `down` (with the reason) or `off` (disabled in config), plus a few live rates such as frames, adverts or messages per minute. On a u-blox, the GPS entry also carries its spoofing, jamming and survey-in state (only spoofing works today, see [the GPS notes](#critical-hardware-notes)). Every heartbeat also carries satellites used in the fix, satellites heard (received at all) and the strongest signal in dB-Hz, for any receiver. The dashboard shows it per band; a radio that stays down raises a `radio_down` alert.
+**Per-radio status (`radio_status`).** One entry per radio (GPS, Wi-Fi 2.4 / 5 GHz, Bluetooth, each SDR or ESP32-C5, ADS-B), each with a state of `running`, `degraded` (working but missing something, e.g. no GPS fix or Bluetooth Long Range off), `down` (with the reason) or `off` (disabled in config), plus a few live rates such as frames, adverts or messages per minute. On a u-blox, the GPS entry also carries its spoofing and jamming state (jamming needs a u-blox 9 or later, see [the GPS notes](#critical-hardware-notes)). Every heartbeat also carries satellites used in the fix, satellites heard (received at all) and the strongest signal in dB-Hz, for any receiver. The dashboard shows it per band; a radio that stays down raises a `radio_down` alert.
 
 ---
 
@@ -142,7 +142,7 @@ Reference build for the current field node. Prices are rough street figures and 
 | UPS | Geekworm X1202 (5 V out, 6–18 V in) | Ride-through power + clean shutdown | $55 |
 | Wi-Fi adapters ×2 | Alfa AWUS036ACM | Wi-Fi NAN monitor mode (mt76x2u), one each for 2.4 and 5 GHz | $60 each |
 | Bluetooth dongle | Nordic nRF52840 Dongle (PCA10059) | BT4 + BT5 Long Range (Coded PHY) | $11 |
-| GPS module | u-blox NEO-M9N (USB) | Geolocation + spoofing detection | $77 |
+| GPS module | u-blox NEO-M9N (USB) | Geolocation + GPS spoofing and jamming detection | $77 |
 | Active GPS antenna | SMA active patch/puck (external) | GPS reception — quality matters a lot (see note) | ~$30 |
 | SDR | RTL-SDR Blog V4 (HackRF for 2.4/5.8 GHz) | RF link detection, 433 / 915 MHz / 1.2 GHz | $40 (HackRF $300+) |
 | ESP32-C5 (optional) | Any ESP32-C5 board with native USB, flashed with esp-sdr | Wideband signals on 2.4 / 5.8 GHz ([docs/esp32-c5.md](docs/esp32-c5.md)) | ~$15 |
@@ -173,11 +173,11 @@ Any 64-bit Linux machine with Docker. The stack (TimescaleDB + Mosquitto + FastA
 
 **u-blox NEO-M9N (USB, recommended)** — plug into any Pi USB port. The driver creates `/dev/ttyACM0`; the deploy script adds a udev rule so it also appears at the stable symlink `/dev/ttyGPS`. No UART configuration or serial console changes are needed. At startup the GPS daemon sets the receiver up over the UBX binary protocol and uses its live position. If the receiver indicates **spoofing**, the node's GPS shows as degraded in the System view with the reason; that doesn't raise an alert.
 
-> **Not working yet: survey-in and jamming.** The node asks the receiver for a 10-minute survey-in, but the NEO-M9N isn't one of u-blox's high-precision or timing models that offer it, and the node misreads the survey report from models that do. The System view therefore stays at `survey pending`, and the node keeps its normal weight in MLAT. The jamming state is read from the wrong field (`UBX-NAV-STATUS` holds an RTK status there; jamming is in `UBX-MON-RF`), so don't rely on the `gps_jamming` alert.
+**GPS jamming** (NEO-M9N and other u-blox 9 or later receivers) — the node switches on the receiver's own interference monitor, which is off by default, and reads its verdict every second (`UBX-MON-RF`). The System view shows `jamming unknown` until the receiver has had a good fix, then `ok`, `warning` (interference, but the position still holds) or `critical` (no fix, and interference is the likely cause). Warning and critical show the GPS as degraded and raise a `gps_jamming` alert. Nearby electronics can cause a warning as well as a jammer, so check what is close to the antenna first.
 
 **No GPS signal (indoors, portable)** — in **System → Settings → Node location**, switch the node to **Set by hand** and paste its coordinates from a map app. The server then uses that location for everything the node reports: the map, low-aircraft alerts, RF contacts and MLAT. It takes effect at once, survives restarts, and needs nothing on the node. Switch back to **Node GPS** when the node can see the sky again, and remember to update a hand-set location when you move the node. The elevation is the ground height above sea level and is used for estimated heights. Left blank, height estimates from this node and its low-aircraft alerts are off. Typed elevations are a little off too: map elevations are above sea level while a u-blox reports height above the ellipsoid, so estimates can be off by about that difference (~27 m in eastern Nebraska, reading low).
 
-**u-blox NEO-M8N (UART, legacy)** — connect to Pi UART (`/dev/ttyAMA0`). Pass `--gps-mode uart` to the deploy script; it enables the UART in `/boot/firmware/config.txt` and disables the serial console. **A reboot is required** after this setup. Survey-in and jamming don't work here either.
+**u-blox NEO-M8N (UART, legacy)** — connect to Pi UART (`/dev/ttyAMA0`). Pass `--gps-mode uart` to the deploy script; it enables the UART in `/boot/firmware/config.txt` and disables the serial console. **A reboot is required** after this setup. The M8N shows no jamming state: it reports that in an older message the node doesn't read.
 
 **SDR frequency coverage** — the RTL-SDR Blog V4 reaches ~1.766 GHz, so on an RTL-SDR the scanner covers **433 / 900 MHz and 1.2 GHz** only; 2.4 and 5.8 GHz are above the tuner and are skipped automatically. A **HackRF** (1 MHz – 6 GHz) is supported for full coverage, including 2.4 GHz OcuSync/ELRS and 5.8 GHz FPV video — deploy the node with `--enable-hackrf` (installs libhackrf and SoapySDR and enables its `sdrs:` entry). The RTL-SDR and HackRF run side by side, each sweeping its own bands. The classifier is **receive-only**; the HackRF's transmit path is never used (jamming is illegal for non-federal operators). Classifier thresholds are first-order and meant to be field-calibrated against a known transmitter (e.g. a RadioMaster ELRS radio).
 
@@ -632,7 +632,7 @@ GET  /api/flights/rf-contacts           No-RID / RF-only contacts over a range (
 | `returning_drone` | MEDIUM | Known drone detected again after `alert_returning_drone_after_s` without a detection (default 15 min). Can be switched off in Settings |
 | `threat_score` | HIGH | Threat score reaches 70. Again only after it fell below 60, or the drone was away for `alert_returning_drone_after_s` |
 | `position_mismatch` | HIGH / MEDIUM | MLAT estimate diverges > 250m from broadcast with spoof confidence > 60%. MEDIUM when the estimate is weak (see [MLAT](#mlat--trilateration)). At most one per drone per minute |
-| `gps_jamming` | MEDIUM | KESTREL node reports GPS jamming. Not reliable yet, see [the GPS notes](#critical-hardware-notes) |
+| `gps_jamming` | MEDIUM | KESTREL node's u-blox reports interference (see [the GPS notes](#critical-hardware-notes)). Sent once when it starts and once more if it goes from warning to critical; again only after 10 min without it |
 | `low_aircraft` | MEDIUM | Crewed aircraft below the configured AGL (default 400 ft) within range of a node (ADS-B; thresholds in Settings) |
 | `node_offline` | MEDIUM | Node disconnected from the broker, or no heartbeat for `node_offline_after_s` (default 5 min). Can be switched off in Settings |
 | `radio_down` | MEDIUM | One radio on an online node reported down for `radio_down_after_s` (default 2 min). Can be switched off in Settings |
@@ -692,7 +692,7 @@ KESTREL uses weighted least-squares trilateration on RSSI measurements from ≥ 
 
 **Weak estimates:** an estimate is flagged when the nodes are nearly in a line or badly placed for that position, or when the signal strengths disagree. A good fit doesn't prove the position is right. Estimates expire after 30 s.
 
-**Node positions:** MLAT is only as good as the positions of the nodes, so give each GPS a clear view of the sky, or set a fixed node's location by hand. The solver has a **3× weight** for nodes that completed a GPS survey-in, but no node gets it today (see [the GPS notes](#critical-hardware-notes)), and a hand-set location doesn't either.
+**Node positions:** MLAT is only as good as the positions of the nodes, so give each GPS a clear view of the sky, or set a fixed node's location by hand.
 
 The calibration utility fits `n` and `RSSI_REF` independently per node from a calibration flight, then writes `kestrel-server/analysis/calibration.yaml` which the trilateration engine loads at startup (see [Calibration](#calibration)).
 
@@ -772,11 +772,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and workflow.
 
 | Suite | Covers | Tests |
 |---|---|---|
-| KESTREL-NODE | Remote ID parser + wire formats, GPS (UBX, altitude, signal strength), Wi-Fi NAN, Bluetooth HCI, SDR classifier + scanner, ADS-B, settings, MQTT fallback, radio health, unknown and expired values | 309 |
-| KESTREL Server | Alert engine, AGL, low-aircraft advisory, trilateration + threat scoring, RF pipeline, flights, registry, Remote ID identity, settings, node watchdog, radio status, notifier, aircraft feed, API key, late and unknown values, node location set by hand, deploy and update scripts | 359 |
+| KESTREL-NODE | Remote ID parser + wire formats, GPS (UBX, altitude, jamming, signal strength), Wi-Fi NAN, Bluetooth HCI, SDR classifier + scanner, ADS-B, settings, MQTT fallback, radio health, unknown and expired values | 301 |
+| KESTREL Server | Alert engine, AGL, low-aircraft advisory, trilateration + threat scoring, RF pipeline, flights, registry, Remote ID identity, settings, node watchdog, radio status, notifier, aircraft feed, API key, late and unknown values, node location set by hand, deploy and update scripts | 358 |
 | Calibration | Engine, collector, config writer | 31 |
 | Dashboard | Stale and failing data, dismissing alerts, reconnecting, reading pasted coordinates | 19 |
-| **Total** | | **718** |
+| **Total** | | **709** |
 
 CI runs the node, server and calibration suites plus the dashboard build on every push.
 
