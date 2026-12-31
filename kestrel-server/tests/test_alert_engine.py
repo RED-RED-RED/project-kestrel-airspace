@@ -299,8 +299,8 @@ class TestAlertEngineRules:
         assert second_count == 1  # No new emission within dedup window
 
     @pytest.mark.asyncio
-    async def test_new_drone_low_alert(self, settings):
-        """First detection of a drone (count=1) → low 'new_drone' alert."""
+    async def test_new_drone_medium_alert(self, settings):
+        """First detection of a drone (count=1) → medium 'new_drone' alert, which reaches the phone by default."""
         engine = self._get_engine(settings)
         pool, _ = build_mock_pool(detection_count=1)  # first detection
         event = make_event(operator_id="OP-US-12345", height_agl=50.0, speed_h=5.0)
@@ -313,8 +313,7 @@ class TestAlertEngineRules:
             m.count = 0
             await engine.evaluate(event)
 
-        assert any(a["category"] == "new_drone" for a in emitted)
-        assert any(a["level"] == "low" for a in emitted)
+        assert [(a["category"], a["level"]) for a in emitted] == [("new_drone", "medium")]
 
 
 # ------------------------------------------------------------------ #

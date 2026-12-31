@@ -413,7 +413,7 @@ Categories are a fixed ladder, and the category drives alert behavior:
 | Unknown (default), Known-benign, Nuisance, Prior incident | normal |
 | Watchlist, Hostile | escalate — a loud emergency push on any alert, overriding the level gate. The per-drone push cooldown still applies |
 
-Categories only change pushes; they never create or hide a dashboard alert. So you can silence your own fleet, and a flagged airframe buzzes when it returns after a gap (the `returning_drone` alert) or breaks a rule. The category labels are display strings over stable keys, so renaming one (e.g. "Hostile") is a one-line change with no migration.
+Categories only change pushes; they never create or hide a dashboard alert. Pushes name the drone's make and model when its serial is in the reference table. So you can silence your own fleet, and a flagged airframe buzzes when it returns after a gap (the `returning_drone` alert) or breaks a rule. The category labels are display strings over stable keys, so renaming one (e.g. "Hostile") is a one-line change with no migration.
 
 ---
 
@@ -591,7 +591,7 @@ GET  /api/flights/rf-contacts           No-RID / RF-only contacts over a range (
 | `altitude` | MEDIUM | Above 400 ft AGL without operator ID (AGL from the drone's own height, or estimated from the node's ground elevation) |
 | `no_position` | LOW | Drone more than 10 m up that has reported no position for 30 s. Remote ID sends 0, 0 for "no position", so that isn't treated as spoofing |
 | `operator_spoof` | MEDIUM | Broadcast operator position is farther than `alert_operator_max_km` (default 5 km) from the drone — a tampered/spoofed operator field. The map draws the pilot tether in red. |
-| `new_drone` | LOW | First detection of a drone ID in the database |
+| `new_drone` | MEDIUM | First detection of a drone ID in the database |
 | `returning_drone` | MEDIUM | Known drone detected again after `alert_returning_drone_after_s` without a detection (default 15 min). Can be switched off in Settings |
 | `threat_score` | HIGH | Threat score reaches 70. Again only after it fell below 60, or the drone was away for `alert_returning_drone_after_s` |
 | `position_mismatch` | HIGH / MEDIUM | MLAT estimate diverges > 250m from broadcast with spoof confidence > 60%. MEDIUM when the estimate is weak (see [MLAT](#mlat--trilateration)). At most one per drone per minute |

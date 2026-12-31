@@ -143,7 +143,8 @@ class AnalysisPipeline:
 
         # ── Step 5: Alert on significant changes ──────────────────────────
         became_high = self._became_high(drone.id, threat.score, event.ts, drone_dict)
-        await self._maybe_alert(conn, drone.id, threat, mlat, became_high)
+        await self._maybe_alert(conn, drone.id, threat, mlat, became_high,
+                                make=drone_dict.get("make"), model=drone_dict.get("model"))
 
         log.debug(
             f"[{drone.id}] score={threat.score:.0f} ({threat.level})"
@@ -249,6 +250,8 @@ class AnalysisPipeline:
         threat: ThreatFactors,
         mlat: Optional[TrilaterationResult],
         became_high: bool,
+        make: Optional[str] = None,
+        model: Optional[str] = None,
     ) -> None:
         """Generate analysis-driven alerts on threshold crossings."""
         from mqtt.ws_broadcaster import WSBroadcaster
@@ -263,6 +266,8 @@ class AnalysisPipeline:
                 "level":    "high",
                 "category": "threat_score",
                 "drone_id": drone_id,
+                "make":     make,
+                "model":    model,
                 "title":    f"High threat score — {drone_id} ({threat.score:.0f}/100)",
                 "description": f"Factors: {top_factors}",
             })
@@ -276,6 +281,8 @@ class AnalysisPipeline:
                 "level":    "medium" if weak else "high",
                 "category": "position_mismatch",
                 "drone_id": drone_id,
+                "make":     make,
+                "model":    model,
                 "lat":      mlat.est_lat,
                 "lon":      mlat.est_lon,
                 "title":    f"Position mismatch — {drone_id}",
@@ -336,7 +343,9 @@ async def _insert_alert(conn, broadcaster, alert: dict) -> None:
         if row:
             await broadcaster.broadcast_alert(dict(row))
             # Fire-and-forget push; the notifier applies tags, level and cooldown.
-            notifier.fire(notifier.notify_alert(dict(row)))
+            # The alerts table has no make/model, so they're added here.
+            notifier.fire(notifier.notify_alert(
+                {**row, "make": alert.get("make"), "model": alert.get("model")}))
     except Exception as e:
         log.warning(f"Alert insert failed: {e}")
 
