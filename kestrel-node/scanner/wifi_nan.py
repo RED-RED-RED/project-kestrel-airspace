@@ -75,6 +75,7 @@ RID_BEACON_OUI_ASTM = bytes([0xFA, 0x0B, 0xBC])   # ASTM F3411 Beacon OUI
 RID_BEACON_OUI_ODID = bytes([0x6A, 0x5C, 0x35])   # OpenDroneID / ESP32 alternative OUI
 RID_BEACON_IE_TYPE  = 0x0D                         # OUI type byte for Remote ID payload
 RID_COUNTER_LEN     = 1                            # message counter precedes the pack
+SEEN_MAX = 1000                                    # drones remembered for dedup, against floods of made-up IDs
 WIFI_IE_VENDOR_SPECIFIC = 221                      # 802.11 vendor-specific IE element ID
 
 
@@ -112,6 +113,7 @@ class WiFiNANScanner:
         band: str = "2.4",
         channels: list[int] | None = None,
         dwell_ms: int = 200,
+        dedup_window_s: float = 2.0,
     ):
         self.iface = iface
         self.publisher = publisher
@@ -134,8 +136,9 @@ class WiFiNANScanner:
             f"Wi-Fi {self.band} GHz", iface=iface, channels=list(self.channels),
         )
         self._parser = OpenDroneIDParser()
-        self._seen: dict[str, float] = {}   # dedup: drone_id, or address if none → last_seen
-        self._dedup_window = 2.0            # seconds
+        # Dedup: drone_id, or address if none → when last published, oldest first
+        self._seen: dict[str, float] = {}
+        self._dedup_window = dedup_window_s
 
     # ------------------------------------------------------------------ #
     # Public API
@@ -219,6 +222,22 @@ class WiFiNANScanner:
     # Internal
     # ------------------------------------------------------------------ #
 
+    def _is_repeat(self, key: str) -> bool:
+        """True if this drone was published within the dedup window."""
+        last = self._seen.get(key)
+        return last is not None and time.monotonic() - last < self._dedup_window
+
+    def _mark_seen(self, key: str):
+        """Remember a published drone; forget the ones that no longer matter."""
+        now = time.monotonic()
+        self._seen.pop(key, None)           # re-adding moves it to the end
+        self._seen[key] = now
+        while self._seen:
+            oldest = next(iter(self._seen))
+            if len(self._seen) <= SEEN_MAX and now - self._seen[oldest] < self._dedup_window:
+                break
+            del self._seen[oldest]
+
     def _is_rid_frame(self, pkt) -> bool:
         """Pre-filter: pass 802.11 Action frames (subtype 13) and Beacon frames (subtype 8)."""
         return (
@@ -255,10 +274,8 @@ class WiFiNANScanner:
 
         for frame in frames:
             # Dedup: skip if we saw this drone very recently
-            now = time.time()
             key = frame.drone_id or src_mac
-            last = self._seen.get(key, 0)
-            if now - last < self._dedup_window:
+            if self._is_repeat(key):
                 continue
 
             log.info(
@@ -278,7 +295,7 @@ class WiFiNANScanner:
                 node_alt=self.gps.alt,
                 band=self.band,
             )
-            self._seen[key] = now
+            self._mark_seen(key)
 
     @staticmethod
     def extract_nan_rid_payload(pkt) -> Optional[bytes]:
@@ -337,10 +354,8 @@ class WiFiNANScanner:
             return
 
         for frame in frames:
-            now  = time.time()
             key = frame.drone_id or src_mac
-            last = self._seen.get(key, 0)
-            if now - last < self._dedup_window:
+            if self._is_repeat(key):
                 continue
 
             log.info(
@@ -360,7 +375,7 @@ class WiFiNANScanner:
                 node_alt=self.gps.alt,
                 band=self.band,
             )
-            self._seen[key] = now
+            self._mark_seen(key)
 
     def _extract_beacon_rid_payload(self, pkt) -> Optional[bytes]:
         """

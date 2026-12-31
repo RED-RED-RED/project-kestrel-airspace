@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from unittest.mock import MagicMock, patch
 from scanner.wifi_nan import (
     WiFiNANScanner,
-    _CHANNELS_2G, _CHANNELS_5G,
+    _CHANNELS_2G, _CHANNELS_5G, SEEN_MAX,
     RID_BEACON_OUI_ASTM, RID_BEACON_OUI_ODID, RID_BEACON_IE_TYPE,
     WIFI_IE_VENDOR_SPECIFIC,
 )
@@ -653,3 +653,50 @@ class TestBeaconDetection:
         pkt.haslayer.return_value = True
         pkt.__getitem__ = MagicMock(return_value=MagicMock(type=2, subtype=0))
         assert scanner._is_rid_frame(pkt) is False
+
+
+# ------------------------------------------------------------------ #
+# Duplicate suppression
+# ------------------------------------------------------------------ #
+
+class TestDuplicateSuppression:
+
+    @pytest.fixture
+    def clock(self):
+        t = MagicMock(now=1000.0)
+        with patch("scanner.wifi_nan.time.monotonic", lambda: t.now):
+            yield t
+
+    def test_repeat_is_suppressed_only_within_the_window(self, clock):
+        s, _ = _make_scanner()
+        assert not s._is_repeat("A")
+        s._mark_seen("A")
+        clock.now += 1.9
+        assert s._is_repeat("A")
+        clock.now += 0.2
+        assert not s._is_repeat("A")
+
+    def test_expired_ids_are_forgotten(self, clock):
+        s, _ = _make_scanner()
+        for i in range(5000):
+            s._mark_seen(f"D{i}")
+            clock.now += 0.1
+        assert len(s._seen) <= 21
+
+    def test_a_flood_of_ids_stays_under_the_cap_and_keeps_the_newest(self, clock):
+        s, _ = _make_scanner()
+        s._mark_seen("REAL")
+        for i in range(SEEN_MAX * 3):
+            s._mark_seen(f"FAKE{i}")
+            if i % 500 == 0:
+                s._mark_seen("REAL")
+        assert len(s._seen) == SEEN_MAX
+        assert s._is_repeat("REAL")
+        assert s._is_repeat(f"FAKE{SEEN_MAX * 3 - 1}")
+
+    def test_a_clock_set_back_does_not_suppress_detections(self, clock):
+        s, _ = _make_scanner()
+        s._mark_seen("A")
+        clock.now += 3
+        with patch("scanner.wifi_nan.time.time", lambda: 0.0):
+            assert not s._is_repeat("A")

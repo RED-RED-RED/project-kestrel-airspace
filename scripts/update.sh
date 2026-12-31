@@ -60,6 +60,13 @@ update_server() {
   step "1/4" "Fetching latest code"
   if [[ "$NO_PULL" == false ]]; then
     info "Was at $(current_commit)"
+    # Older versions of this script ran `npm install`, which can rewrite the
+    # lock file and so block the pull. It's generated: take the repo's version.
+    local lock="kestrel-dashboard/package-lock.json"
+    if ! git -C "$REPO_ROOT" diff --quiet HEAD -- "$lock"; then
+      git -C "$REPO_ROOT" checkout HEAD -- "$lock"
+      info "Discarded npm's changes to $lock"
+    fi
     git -C "$REPO_ROOT" pull --ff-only || \
       fail "git pull failed (local changes or diverged history). Resolve, then re-run with --no-pull to rebuild as-is."
     ok "Now at $(current_commit)"
@@ -70,7 +77,7 @@ update_server() {
   step "2/4" "Rebuilding dashboard (KESTREL dashboard)"
   if [[ "$SKIP_UI" == false ]]; then
     command -v npm &>/dev/null || fail "npm not found — install Node.js or re-run with --skip-ui"
-    ( cd "$REPO_ROOT/kestrel-dashboard" && npm install --silent && npm run build )
+    ( cd "$REPO_ROOT/kestrel-dashboard" && npm ci --no-audit --no-fund --loglevel=error && npm run build )
     [[ -f "$REPO_ROOT/kestrel-dashboard/dist/index.html" ]] || fail "UI build produced no dist/index.html"
     # nginx serves kestrel-dashboard/dist as a read-only volume, so the new build is
     # live on the next request — no container restart needed for the UI.
@@ -87,14 +94,13 @@ update_server() {
   ok "kestrel-server rebuilt and restarted"
 
   step "4/4" "Health check"
-  sleep 3
-  local status
-  status=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/health || echo "000")
-  if [[ "$status" == "200" ]]; then
-    ok "API healthy (HTTP 200) at http://localhost:8000/health"
-  else
-    warn "API returned HTTP $status — check logs: $DC logs --tail=40 kestrel-server"
+  local args=(--core --wait 90)
+  if [[ ! -f "$REPO_ROOT/kestrel-dashboard/dist/index.html" ]]; then
+    warn "No dashboard build found — not checking the dashboard"
+    args+=(--skip-dashboard)
   fi
+  python3 "$SCRIPT_DIR/healthcheck.py" "${args[@]}" || \
+    fail "Code is at $(current_commit), but the server is not fully working. Check: $DC ps, and $DC logs --tail=40"
   echo -e "\n${BOLD}Server updated to $(current_commit).${NC}"
 }
 
@@ -152,12 +158,11 @@ update_node() {
 
   step "4/4" "Restarting the node service"
   systemctl restart kestrel-node.service
-  sleep 2
-  if systemctl is-active --quiet kestrel-node.service; then
-    ok "kestrel-node.service is running"
-  else
-    warn "kestrel-node.service is not active — check: journalctl -u kestrel-node -n 40"
-  fi
+  # Long enough for a node that crashes on startup to have done so
+  sleep 8
+  systemctl is-active --quiet kestrel-node.service || \
+    fail "Code is at $(current_commit), but kestrel-node.service is not running. Check: journalctl -u kestrel-node -n 40"
+  ok "kestrel-node.service is running"
   echo -e "\n${BOLD}Node updated to $(current_commit).${NC}"
 }
 

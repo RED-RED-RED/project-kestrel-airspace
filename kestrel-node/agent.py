@@ -111,6 +111,7 @@ def main():
             band="2.4",
             channels=cfg.wifi_channels_2g,
             dwell_ms=cfg.wifi_dwell_ms_2g,
+            dedup_window_s=cfg.dedup_window_s,
         )
         threads.append(threading.Thread(target=wifi_2g.run, name="wifi-nan-2g", daemon=True))
         health_sources.append((wifi_2g.status, threads[-1]))
@@ -128,6 +129,7 @@ def main():
             band="5",
             channels=cfg.wifi_channels_5g,
             dwell_ms=cfg.wifi_dwell_ms_5g,
+            dedup_window_s=cfg.dedup_window_s,
         )
         threads.append(threading.Thread(target=wifi_5g.run, name="wifi-nan-5g", daemon=True))
         health_sources.append((wifi_5g.status, threads[-1]))

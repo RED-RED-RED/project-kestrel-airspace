@@ -344,7 +344,7 @@ python3 scripts/healthcheck.py --server 192.168.1.100
 python3 scripts/healthcheck.py --server 192.168.1.100 --api-key yourkey   # if KESTREL_API_KEY is set
 ```
 
-Checks MQTT, the API, the dashboard and the database (directly when run on the server, through `/health` from anywhere else), lists each node's status with any radio that's down or degraded, and flags open HIGH alerts. Exits non-zero if a core service is unreachable.
+Checks MQTT, the API, its database connection, the dashboard page and the API through nginx, lists each node's status with any radio that's down or degraded, and flags open HIGH alerts. Exits non-zero if a core service fails. `--core` leaves out nodes and alerts, and `--wait 90` keeps retrying for up to 90 seconds; the server deploy and update scripts use both.
 
 ### Updating
 
@@ -357,7 +357,7 @@ sudo bash scripts/update.sh server   # Pull latest, rebuild UI, rebuild + restar
 # or: make update (runs the same command)
 ```
 
-This runs a fast-forward `git pull`, rebuilds the dashboard (`kestrel-dashboard/dist`, which nginx serves live from a read-only volume, so no nginx restart is needed), then rebuilds and restarts the `kestrel-server` container. New database tables are created automatically on startup (`CREATE TABLE IF NOT EXISTS`), so there is no separate migration step. Add `--skip-ui` to leave the dashboard untouched, or `--no-pull` to rebuild the current checkout without fetching.
+This runs a fast-forward `git pull`, rebuilds the dashboard (`kestrel-dashboard/dist`, which nginx serves live from a read-only volume, so no nginx restart is needed), then rebuilds and restarts the `kestrel-server` container. New database tables are created automatically on startup (`CREATE TABLE IF NOT EXISTS`), so there is no separate migration step. It ends with the health check above and exits with an error if a service doesn't come up. Add `--skip-ui` to leave the dashboard untouched, or `--no-pull` to rebuild the current checkout without fetching.
 
 **Node** (run on each Raspberry Pi, repo at `/opt/kestrel-node`):
 
@@ -366,7 +366,7 @@ sudo bash scripts/update.sh node     # Pull latest, update venv deps, re-patch p
 # or: make update-node
 ```
 
-This does `git fetch` + `git reset --hard origin/main`, refreshes the systemd unit if it changed, reinstalls `kestrel-node/requirements.txt` into the venv, re-applies the Python 3.13 pyrtlsdr patch, and restarts `kestrel-node.service`. `/etc/kestrel-node/config.yaml` isn't touched, and system packages (dump1090-fa, HackRF) aren't installed: run the deploy script with the matching flag for those.
+This does `git fetch` + `git reset --hard origin/main`, refreshes the systemd unit if it changed, reinstalls `kestrel-node/requirements.txt` into the venv, re-applies the Python 3.13 pyrtlsdr patch, and restarts `kestrel-node.service`, with an error if it doesn't stay up. `/etc/kestrel-node/config.yaml` isn't touched, and system packages (dump1090-fa, HackRF) aren't installed: run the deploy script with the matching flag for those.
 
 **Version check** (any host):
 
@@ -403,7 +403,7 @@ The reference table lives in the database (covered by PBS backups) and persists 
 
 ### Drone registry
 
-The **Registry** tab lists every drone ever seen with its make/model, and lets you tag each one with a category and a timestamped notes log. Annotations live in their own table (`drone_registry` / `drone_notes`), independent of detection retention, so they are never pruned.
+The **Registry** tab lists every drone ever seen with its make/model, and lets you tag each one with a category and a timestamped notes log. Annotations live in their own table (`drone_registry` / `drone_notes`), independent of the detection history, so they are never pruned.
 
 Categories are a fixed ladder, and the category drives alert behavior:
 
@@ -733,11 +733,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and workflow.
 
 | Suite | Covers | Tests |
 |---|---|---|
-| KESTREL-NODE | Remote ID parser + wire formats, GPS (UBX, survey-in, jamming, altitude, signal strength), Wi-Fi NAN, Bluetooth HCI, SDR classifier + scanner, ADS-B, settings, MQTT fallback, radio health, unknown and expired values | 305 |
-| KESTREL Server | Alert engine, AGL, low-aircraft advisory, trilateration + threat scoring, RF pipeline, flights, registry, Remote ID identity, settings, node watchdog, radio status, notifier, aircraft feed, API key, late and unknown values, node location set by hand | 337 |
+| KESTREL-NODE | Remote ID parser + wire formats, GPS (UBX, survey-in, jamming, altitude, signal strength), Wi-Fi NAN, Bluetooth HCI, SDR classifier + scanner, ADS-B, settings, MQTT fallback, radio health, unknown and expired values | 309 |
+| KESTREL Server | Alert engine, AGL, low-aircraft advisory, trilateration + threat scoring, RF pipeline, flights, registry, Remote ID identity, settings, node watchdog, radio status, notifier, aircraft feed, API key, late and unknown values, node location set by hand, deploy and update scripts | 354 |
 | Calibration | Engine, collector, config writer | 31 |
 | Dashboard | Stale and failing data, dismissing alerts, reconnecting, reading pasted coordinates | 19 |
-| **Total** | | **692** |
+| **Total** | | **713** |
 
 CI runs the node, server and calibration suites plus the dashboard build on every push.
 

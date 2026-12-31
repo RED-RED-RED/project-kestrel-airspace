@@ -9,6 +9,8 @@ Usage:
     python healthcheck.py --server 192.168.1.100
 
 Output is colour-coded: green ✓ passing, red ✗ failing.
+Exits 1 if a core service fails. The deploy and update scripts run it with
+--core --wait 90: only the core services, retried for up to 90 s.
 """
 
 import argparse
@@ -16,8 +18,9 @@ import json
 import os
 import socket
 import sys
+import time
 from urllib.request import urlopen, Request
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 
 RESET  = "\033[0m"
@@ -31,17 +34,6 @@ def ok(msg):   print(f"  {GREEN}✓{RESET} {msg}")
 def fail(msg): print(f"  {RED}✗{RESET} {msg}")
 def warn(msg): print(f"  {YELLOW}!{RESET} {msg}")
 def head(msg): print(f"\n{BOLD}{msg}{RESET}")
-
-
-def check_tcp(host, port, label, timeout=3):
-    try:
-        sock = socket.create_connection((host, port), timeout=timeout)
-        sock.close()
-        ok(f"{label} ({host}:{port})")
-        return True
-    except Exception as e:
-        fail(f"{label} ({host}:{port}) — {e}")
-        return False
 
 
 API_KEY = None   # set from --api-key / KESTREL_API_KEY in main()
@@ -70,6 +62,50 @@ def check_http(url, label, expected_key=None, timeout=5):
         return False
 
 
+def get(url, timeout=5):
+    with urlopen(url, timeout=timeout) as r:
+        return r.read().decode()
+
+
+def probe_core(h, args):
+    """
+    Try every service the stack needs. Returns [(label, error or None)].
+    An open port isn't enough: the API answers while its database is down, and
+    nginx while the dashboard is missing or the API is out of its reach.
+    """
+    def mqtt():
+        socket.create_connection((h, args.mqtt_port), timeout=3).close()
+
+    def api():
+        json.loads(get(f"http://{h}:{args.api_port}/health"))
+
+    def database():
+        if json.loads(get(f"http://{h}:{args.api_port}/health")).get("db") != "ok":
+            raise ValueError("the API can't reach it")
+
+    def dashboard():
+        if "kestrel" not in get(f"http://{h}:{args.http_port}/").lower():
+            raise ValueError("another page is served there")
+
+    def proxy():
+        json.loads(get(f"http://{h}:{args.http_port}/health"))
+
+    checks = [("MQTT broker (Mosquitto)", mqtt), ("API", api), ("Database (via the API)", database)]
+    if not args.skip_dashboard:
+        checks.append(("Dashboard page (nginx)", dashboard))
+    checks.append(("API through nginx", proxy))
+
+    results = []
+    for label, check in checks:
+        try:
+            check()
+            results.append((label, None))
+        except Exception as e:
+            reason = e if isinstance(e, HTTPError) else getattr(e, "reason", e)
+            results.append((label, str(reason) or type(e).__name__))
+    return results
+
+
 def _pct(v):
     return "—" if v is None else f"{v:.0f}%"
 
@@ -83,11 +119,6 @@ def radio_problems(node):
     return out
 
 
-def check_websocket(host, port, label, timeout=4):
-    """Basic TCP handshake check for WS port."""
-    return check_tcp(host, port, label, timeout)
-
-
 def main():
     parser = argparse.ArgumentParser(description="KESTREL health check")
     parser.add_argument("--server", default="localhost", help="Server IP/hostname (http:// optional)")
@@ -96,7 +127,14 @@ def main():
     parser.add_argument("--api-port",   type=int, default=8000)
     parser.add_argument("--http-port",  type=int, default=80)
     parser.add_argument("--mqtt-port",  type=int, default=1883)
-    parser.add_argument("--db-port",    type=int, default=5432)
+    # No effect: the database is checked through the API. Kept for old commands.
+    parser.add_argument("--db-port",    type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--core", action="store_true",
+                        help="only check the core services, not nodes and alerts")
+    parser.add_argument("--wait", type=int, default=0, metavar="SECONDS",
+                        help="keep retrying the core services for this long")
+    parser.add_argument("--skip-dashboard", action="store_true",
+                        help="the dashboard was not built")
     args = parser.parse_args()
 
     global API_KEY
@@ -104,34 +142,37 @@ def main():
     # Accept "http://1.2.3.4" or "1.2.3.4:80" as well as a bare host
     h = args.server.split("://", 1)[-1].split("/", 1)[0].rsplit(":", 1)[0] \
         if args.server.count(":") <= 1 or "://" in args.server else args.server
-    local = h in ("localhost", "127.0.0.1", "::1")
     print(f"\n{BOLD}KESTREL Deployment Health Check{RESET}")
     print(f"Target server: {BOLD}{h}{RESET}")
     print("─" * 44)
 
-    results = {}
+    # ── Core services ──────────────────────────────────────────────────────
+    head("Core services")
+    deadline = time.monotonic() + args.wait
+    core = probe_core(h, args)
+    while any(err for _, err in core) and time.monotonic() < deadline:
+        time.sleep(2)
+        core = probe_core(h, args)
+    for label, err in core:
+        fail(f"{label} — {err}") if err else ok(label)
 
-    # ── Network connectivity ───────────────────────────────────────────────
-    head("Network")
-    results["mqtt"]  = check_tcp(h, args.mqtt_port,  "MQTT broker (Mosquitto)")
-    results["api"]   = check_tcp(h, args.api_port,   "FastAPI backend")
-    results["http"]  = check_tcp(h, args.http_port,  "Nginx / KESTREL dashboard")
-    # TimescaleDB only listens on the server's localhost; from elsewhere the
-    # API's /health reports whether it can reach the database.
-    if local:
-        results["db"] = check_tcp(h, args.db_port, "TimescaleDB")
+    if not args.core:
+        check_details(f"http://{h}:{args.api_port}")
 
-    # ── API endpoints ──────────────────────────────────────────────────────
+    # ── Summary ────────────────────────────────────────────────────────────
+    head("Summary")
+    passed = sum(1 for _, err in core if not err)
+    color  = GREEN if passed == len(core) else RED
+    print(f"  {color}{passed}/{len(core)} core checks passed{RESET}\n")
+
+    if passed < len(core):
+        print(f"  {YELLOW}Tip: run 'make server-logs' to check for errors{RESET}\n")
+        sys.exit(1)
+
+
+def check_details(base):
+    """Nodes, drones and alerts, for reading. None of it decides the exit code."""
     head("API Endpoints")
-    base = f"http://{h}:{args.api_port}"
-
-    health = check_http(f"{base}/health", "/health", expected_key="status")
-    if health:
-        ok(f"  Server version: {health.get('version','—')}")
-        if not local:
-            results["db"] = health.get("db") == "ok"
-            (ok if results["db"] else fail)(f"  Database: {health.get('db', '?')} (via /health)")
-
     nodes_resp = check_http(f"{base}/api/nodes", "GET /api/nodes")
     if isinstance(nodes_resp, list):
         online = [n for n in nodes_resp if n.get("status") == "online"]
@@ -166,31 +207,6 @@ def main():
                 print(f"    {RED}!{RESET} {a['title']}")
 
     check_http(f"{base}/api/analysis/stats", "GET /api/analysis/stats")
-
-    # ── KESTREL dashboard ──────────────────────────────────────────────────────────
-    head("KESTREL dashboard")
-    try:
-        req = Request(f"http://{h}:{args.http_port}/",
-                      headers={"Accept": "text/html"})
-        with urlopen(req, timeout=5) as r:
-            body = r.read().decode()
-        if "RID" in body or "kestrel" in body.lower():
-            ok("KESTREL dashboard HTML served correctly")
-        else:
-            warn("KESTREL dashboard reachable but RID content not detected")
-    except Exception as e:
-        fail(f"KESTREL dashboard — {e}")
-
-    # ── Summary ────────────────────────────────────────────────────────────
-    head("Summary")
-    passed = sum(1 for v in results.values() if v)
-    total  = len(results)
-    color  = GREEN if passed == total else RED
-    print(f"  {color}{passed}/{total} core services reachable{RESET}\n")
-
-    if passed < total:
-        print(f"  {YELLOW}Tip: run 'make server-logs' to check for errors{RESET}\n")
-        sys.exit(1)
 
 
 if __name__ == "__main__":

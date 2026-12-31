@@ -246,7 +246,7 @@ if [[ "$OPT_SKIP_UI" == false ]]; then
   else
     warn "No CARTO key set: the map will show \"API KEY REQUIRED\" until you add one"
   fi
-  npm install --silent
+  npm ci --no-audit --no-fund --loglevel=error
   npm run build
   cd ..
   [[ -f "kestrel-dashboard/dist/index.html" ]] || fail "UI build failed — kestrel-dashboard/dist/index.html not found"
@@ -262,44 +262,15 @@ cd "$DOCKER_DIR"
 docker compose pull --quiet
 docker compose up -d --build
 ok "Docker stack started"
-
-# Wait for health checks (up to 60 s)
-info "Waiting for services to become healthy..."
-HEALTHY=0
-for i in $(seq 1 30); do
-  HEALTHY=$(docker compose ps --format json 2>/dev/null | \
-    python3 -c "import sys,json; \
-      data=sys.stdin.read(); \
-      rows=[json.loads(l) for l in data.splitlines() if l.strip()]; \
-      print(sum(1 for r in rows if r.get('Health','')=='healthy'))" 2>/dev/null || echo "0")
-  [[ "$HEALTHY" -ge 2 ]] && break
-  printf "  Waiting... (%ds)\r" "$((i * 2))"
-  sleep 2
-done
-echo ""
-if [[ "$HEALTHY" -lt 2 ]]; then
-  warn "Services did not become healthy in 60s — check logs:"
-  warn "  docker compose -f $DOCKER_DIR/docker-compose.yml logs --tail=40"
-  warn "Continuing, but the deployment may need attention."
-else
-  ok "Services healthy ($HEALTHY containers)"
-fi
 cd "$INSTALL_DIR"
 
-# ── 6/7  Run tests ────────────────────────────────────────────────────────
+# ── 6/7  Verify ───────────────────────────────────────────────────────────
 step 6 "Verification"
-if command -v python3 &>/dev/null; then
-  # Quick smoke test — hit the health endpoint
-  sleep 3
-  HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/health || echo "000")
-  if [[ "$HTTP_STATUS" == "200" ]]; then
-    ok "API health endpoint: HTTP $HTTP_STATUS"
-  else
-    warn "API health endpoint returned HTTP $HTTP_STATUS — check docker compose logs kestrel-server"
-  fi
-else
-  warn "python3 not found — skipping smoke test"
-fi
+info "Waiting for every service to answer (up to 90 s)..."
+VERIFY_ARGS=(--core --wait 90)
+[[ -f "kestrel-dashboard/dist/index.html" ]] || VERIFY_ARGS+=(--skip-dashboard)
+VERIFIED=true
+python3 scripts/healthcheck.py "${VERIFY_ARGS[@]}" || VERIFIED=false
 
 # ── 7/7  Save credentials ─────────────────────────────────────────────────
 step 7 "Saving deployment summary"
@@ -366,6 +337,12 @@ ok "Deployment summary saved to $SUMMARY_FILE"
 
 # ── Done ───────────────────────────────────────────────────────────────────
 echo ""
+if [[ "$VERIFIED" == false ]]; then
+  warn "The passwords are saved in DEPLOYMENT.md, but not every service is working (see step 6)."
+  warn "Look at: docker compose -f $DOCKER_DIR/docker-compose.yml ps"
+  warn "    and: docker compose -f $DOCKER_DIR/docker-compose.yml logs --tail=40"
+  fail "Deployment incomplete. Fix the cause and run this script again: it keeps the passwords and settings."
+fi
 echo -e "${BOLD}╔══════════════════════════════════════════════════╗${NC}"
 echo -e "${BOLD}║           Deployment Complete!                   ║${NC}"
 echo -e "${BOLD}╚══════════════════════════════════════════════════╝${NC}"
